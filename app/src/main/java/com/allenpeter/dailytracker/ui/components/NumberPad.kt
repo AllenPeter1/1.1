@@ -20,11 +20,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.allenpeter.dailytracker.ui.rememberHaptics
 import com.allenpeter.dailytracker.ui.theme.NumberStyles
 import com.allenpeter.dailytracker.ui.theme.Tracker
 import java.text.DecimalFormatSymbols
@@ -88,7 +87,7 @@ private fun PadKey(
     onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberHaptics()
     Box(
         modifier = modifier
             .height(50.dp)
@@ -99,12 +98,12 @@ private fun PadKey(
                 onClickLabel = description,
                 onLongClick = if (onLongClick == null) null else {
                     {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        haptic.heavy()
                         onLongClick()
                     }
                 },
                 onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    haptic.tick()
                     onClick()
                 },
             )

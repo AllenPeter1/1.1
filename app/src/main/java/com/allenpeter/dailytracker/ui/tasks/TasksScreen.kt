@@ -68,6 +68,7 @@ import com.allenpeter.dailytracker.ui.components.HeaderIconButton
 import com.allenpeter.dailytracker.ui.components.ProgressBar
 import com.allenpeter.dailytracker.ui.components.ProgressRing
 import com.allenpeter.dailytracker.ui.components.SegmentedTabs
+import com.allenpeter.dailytracker.ui.components.SkyIcon
 import com.allenpeter.dailytracker.ui.theme.NumberStyles
 import com.allenpeter.dailytracker.ui.theme.Tracker
 import java.time.LocalTime
@@ -90,6 +91,16 @@ fun TasksScreen(
     LifecycleResumeEffect(Unit) {
         vm.refreshDate()
         onPauseOrDispose { }
+    }
+
+    // Confetti the moment the last task due today is ticked off (not when the screen just opens).
+    val celebrate = com.allenpeter.dailytracker.ui.LocalCelebrate.current
+    val allDone = !state.loading && state.todayTotal > 0 && state.todayDone == state.todayTotal
+    var wasAllDone by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(allDone, state.loading) {
+        if (state.loading) return@LaunchedEffect
+        if (wasAllDone == false && allDone) celebrate(com.allenpeter.dailytracker.ui.Celebration.AllDone())
+        wasAllDone = allDone
     }
 
     fun deleteWithUndo(task: TaskEntity) {
@@ -118,7 +129,10 @@ fun TasksScreen(
                 requestFocus = focusAddField,
                 onFocusHandled = onFocusHandled,
                 placeholder = if (state.tab == TaskTab.UPCOMING) "Add a task for tomorrow…" else "Add a task for today…",
-                onAdd = vm::quickAdd,
+                onAdd = {
+                    vm.quickAdd(it)
+                    celebrate(com.allenpeter.dailytracker.ui.Celebration.Saved("Task added"))
+                },
             )
         }
         item(key = "tabs") {
@@ -186,8 +200,10 @@ fun TasksScreen(
 
 @Composable
 private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit) {
-    val hour = remember(state.today) { LocalTime.now().hour }
+    val hour = LocalTime.now().hour // read on every redraw, so it follows the clock
     Row(verticalAlignment = Alignment.CenterVertically) {
+        SkyIcon(hour = hour)
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 Dates.headerDate(state.today),
@@ -293,8 +309,10 @@ private fun QuickAddField(
             onFocusHandled()
         }
     }
+    val haptic = com.allenpeter.dailytracker.ui.rememberHaptics()
     fun submit() {
         if (text.isNotBlank()) {
+            haptic.success()
             onAdd(text.take(MAX_TASK_LENGTH))
             text = ""
         }

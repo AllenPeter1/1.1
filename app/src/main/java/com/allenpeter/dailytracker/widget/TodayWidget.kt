@@ -8,11 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
+import android.content.res.Configuration
 import com.allenpeter.dailytracker.DailyTrackerApp
 import com.allenpeter.dailytracker.MainActivity
 import com.allenpeter.dailytracker.R
+import com.allenpeter.dailytracker.data.ThemeMode
 import com.allenpeter.dailytracker.domain.Money
+import com.allenpeter.dailytracker.ui.theme.widgetColors
 import com.allenpeter.dailytracker.reminders.ReminderReceiver
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
@@ -50,7 +52,16 @@ class TodayWidget : AppWidgetProvider() {
         private suspend fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val app = context.applicationContext as? DailyTrackerApp ?: return
             val c = app.container
-            val currency = c.settingsRepository.current().currencyCode
+            val settings = c.settingsRepository.current()
+            val currency = settings.currencyCode
+            // Follow the app's own Theme (Light / Dark / Auto) and Accent, not just the phone's dark mode.
+            val dark = when (settings.themeMode) {
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+                ThemeMode.SYSTEM -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+                    Configuration.UI_MODE_NIGHT_YES
+            }
+            val col = widgetColors(settings.accent, dark)
             val snap = c.repository.todaySnapshot()
             val today = LocalDate.now().toEpochDay()
             val tasksLine = when {
@@ -61,6 +72,20 @@ class TodayWidget : AppWidgetProvider() {
             val shown = snap.openTasks.take(ROW_IDS.size)
             ids.forEach { id ->
                 val views = RemoteViews(context.packageName, R.layout.widget_today).apply {
+                    // Theme colours
+                    setInt(R.id.widget_bg, "setColorFilter", col.background)
+                    setInt(R.id.widget_logo_bg, "setColorFilter", col.accent)
+                    setInt(R.id.widget_logo, "setColorFilter", col.onAccent)
+                    setTextColor(R.id.widget_title, col.text)
+                    setTextColor(R.id.widget_tasks, col.muted)
+                    setTextColor(R.id.widget_spent, col.muted)
+                    setTextColor(R.id.widget_empty, col.muted)
+                    setTextColor(R.id.widget_more, col.muted)
+                    setInt(R.id.widget_add_task_bg, "setColorFilter", col.button)
+                    setInt(R.id.widget_add_money_bg, "setColorFilter", col.button)
+                    setTextColor(R.id.widget_add_task_label, col.buttonText)
+                    setTextColor(R.id.widget_add_money_label, col.buttonText)
+
                     setTextViewText(R.id.widget_tasks, tasksLine)
                     setTextViewText(R.id.widget_spent, "Spent today " + Money.format(snap.spentCents, currency))
                     setOnClickPendingIntent(R.id.widget_root, launch(context, null, 10))
@@ -69,6 +94,8 @@ class TodayWidget : AppWidgetProvider() {
 
                     setViewVisibility(R.id.widget_empty, if (shown.isEmpty()) View.VISIBLE else View.GONE)
                     ROW_IDS.forEachIndexed { i, (row, check, text) ->
+                        setInt(ROW_BG_IDS[i], "setColorFilter", col.row)
+                        setInt(RING_IDS[i], "setColorFilter", col.ring)
                         val task = shown.getOrNull(i)
                         if (task == null) {
                             setViewVisibility(row, View.GONE)
@@ -76,7 +103,7 @@ class TodayWidget : AppWidgetProvider() {
                             val overdue = task.epochDay != null && task.epochDay < today
                             setViewVisibility(row, View.VISIBLE)
                             setTextViewText(text, (if (task.important) "★ " else "") + task.text + (if (overdue) " · overdue" else ""))
-                            setTextColor(text, ContextCompat.getColor(context, if (overdue) R.color.widget_overdue else R.color.widget_text))
+                            setTextColor(text, if (overdue) col.overdue else col.text)
                             // Tap the circle to tick the task off; tap the text to open the app.
                             setOnClickPendingIntent(check, markDone(context, task.id))
                             setOnClickPendingIntent(text, launch(context, null, 10))
@@ -97,6 +124,11 @@ class TodayWidget : AppWidgetProvider() {
             Triple(R.id.widget_row_3, R.id.widget_check_3, R.id.widget_text_3),
             Triple(R.id.widget_row_4, R.id.widget_check_4, R.id.widget_text_4),
         )
+
+        private val ROW_BG_IDS = listOf(
+            R.id.widget_row_bg_0, R.id.widget_row_bg_1, R.id.widget_row_bg_2, R.id.widget_row_bg_3, R.id.widget_row_bg_4,
+        )
+        private val RING_IDS = listOf(R.id.widget_ring_0, R.id.widget_ring_1, R.id.widget_ring_2, R.id.widget_ring_3, R.id.widget_ring_4)
 
         private fun markDone(context: Context, taskId: Long): PendingIntent = PendingIntent.getBroadcast(
             context,

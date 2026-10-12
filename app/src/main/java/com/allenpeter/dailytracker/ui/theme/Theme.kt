@@ -15,6 +15,7 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -49,6 +50,37 @@ private fun tones(accent: Accent): AccentTones = when (accent) {
 
 /** Swatch shown in Settings. */
 fun accentSwatch(accent: Accent): Color = tones(accent).light
+
+/** The same colours as the app, as plain ARGB ints, for the home-screen widget. */
+data class WidgetColors(
+    val background: Int,
+    val text: Int,
+    val muted: Int,
+    val row: Int,
+    val ring: Int,
+    val accent: Int,
+    val onAccent: Int,
+    val button: Int,
+    val buttonText: Int,
+    val overdue: Int,
+)
+
+fun widgetColors(accent: Accent, dark: Boolean): WidgetColors {
+    val t = tones(accent)
+    return if (dark) {
+        WidgetColors(
+            background = 0xFF151B2E.toInt(), text = 0xFFF2F4F7.toInt(), muted = 0xFFC0C6D4.toInt(),
+            row = 0xFF1D2438.toInt(), ring = 0xFFA3ACBD.toInt(), accent = t.dark.toArgb(), onAccent = 0xFF0B1020.toInt(),
+            button = t.darkSoft.toArgb(), buttonText = t.dark.toArgb(), overdue = 0xFFFF8A80.toInt(),
+        )
+    } else {
+        WidgetColors(
+            background = 0xFFFFFFFF.toInt(), text = 0xFF101828.toInt(), muted = 0xFF475467.toInt(),
+            row = 0xFFF4F6FA.toInt(), ring = 0xFF5D6679.toInt(), accent = t.light.toArgb(), onAccent = 0xFFFFFFFF.toInt(),
+            button = t.lightSoft.toArgb(), buttonText = t.lightDeep.toArgb(), overdue = 0xFFC8251A.toInt(),
+        )
+    }
+}
 
 /** Design tokens that Material has no slot for. */
 @Immutable

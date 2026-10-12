@@ -113,9 +113,11 @@ private fun SwipeRow(
     row: @Composable () -> Unit,
 ) {
     val colors = Tracker.colors
+    val haptic = com.allenpeter.dailytracker.ui.rememberHaptics()
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
+                haptic.heavy()
                 onDelete()
                 true
             } else {

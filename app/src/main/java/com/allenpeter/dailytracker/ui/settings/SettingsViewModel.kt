@@ -38,6 +38,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setAccent(accent: Accent) = act { settingsRepository.setAccent(accent) }
     fun setBudget(cents: Long) = act { settingsRepository.setBudget(cents) }
     fun setAppLock(on: Boolean) = act { settingsRepository.setAppLock(on) }
+    fun setHaptics(on: Boolean) = act { settingsRepository.setHaptics(on) }
 
     fun setCheckIn(on: Boolean) = act {
         settingsRepository.setDailyCheckIn(on)

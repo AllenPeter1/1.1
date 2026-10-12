@@ -61,3 +61,25 @@ object Insights {
     /** Average spend per day so far this month. */
     fun dailyAverage(spentThisMonth: Long, today: LocalDate): Long = spentThisMonth / today.dayOfMonth
 }
+
+/** One line that sums up a period's money, with or without a budget. */
+object NetSummary {
+    /** Share of income kept (0–100), or null when there was no income. */
+    fun keptPercent(incomeCents: Long, expenseCents: Long): Int? {
+        if (incomeCents <= 0) return null
+        return (((incomeCents - expenseCents).toDouble() / incomeCents) * 100).roundToInt()
+    }
+
+    /** [fmt] formats cents as money, e.g. "AED 250.00". */
+    fun message(incomeCents: Long, expenseCents: Long, fmt: (Long) -> String): String? {
+        if (incomeCents <= 0 && expenseCents <= 0) return null
+        if (incomeCents <= 0) return "No income logged yet — ${fmt(expenseCents)} went out."
+        val net = incomeCents - expenseCents
+        val kept = keptPercent(incomeCents, expenseCents) ?: 0
+        return when {
+            net > 0 -> "You kept $kept% of what came in — ${fmt(net)} saved."
+            net == 0L -> "You spent exactly what came in."
+            else -> "You spent ${fmt(-net)} more than you earned."
+        }
+    }
+}

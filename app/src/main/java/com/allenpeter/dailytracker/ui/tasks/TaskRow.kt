@@ -39,9 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
@@ -54,19 +52,20 @@ import com.allenpeter.dailytracker.domain.Dates
 import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
 import com.allenpeter.dailytracker.ui.components.Chip
+import com.allenpeter.dailytracker.ui.rememberHaptics
 import com.allenpeter.dailytracker.ui.theme.Tracker
 import java.time.LocalDate
 
 /** Round tick box: an empty ring that fills with the accent colour and a check when done. */
 @Composable
 fun RoundCheck(checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberHaptics()
     val fill by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent, tween(180), label = "check")
     Box(
         modifier
             .size(44.dp)
             .toggleable(value = checked, role = Role.Checkbox) {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                if (checked) haptic.tick() else haptic.success()
                 onToggle()
             },
         contentAlignment = Alignment.Center,
@@ -101,9 +100,11 @@ fun TaskRow(
 ) {
     val colors = Tracker.colors
     val context = LocalContext.current
+    val haptic = rememberHaptics()
     val dismissState = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.EndToStart) {
+                haptic.heavy()
                 onDelete()
                 true
             } else {

@@ -20,6 +20,8 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Simple manual dependency container — enough for an app this size. */
@@ -57,7 +59,11 @@ class DailyTrackerApp : Application() {
             runCatching { c.rearmEverything() }
             // Keep the home-screen widget in step with what's in the app.
             val today = LocalDate.now().toEpochDay()
-            combine(c.repository.allTasks(), c.repository.spent(today..today)) { _, _ -> Unit }
+            combine(
+                c.repository.allTasks(),
+                c.repository.spent(today..today),
+                c.settingsRepository.settings.map { Triple(it.themeMode, it.accent, it.currencyCode) }.distinctUntilChanged(),
+            ) { _, _, _ -> Unit }
                 .debounce(400)
                 .collect { runCatching { TodayWidget.refresh(this@DailyTrackerApp) } }
         }

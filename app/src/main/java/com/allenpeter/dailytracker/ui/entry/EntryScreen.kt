@@ -102,11 +102,28 @@ fun EntryScreen(onDone: () -> Unit) {
     val isIncome = state.type == TxType.INCOME
     val accent = if (isIncome) colors.income else colors.expense
 
+    val haptic = com.allenpeter.dailytracker.ui.rememberHaptics()
+    val celebrate = com.allenpeter.dailytracker.ui.LocalCelebrate.current
     LaunchedEffect(Unit) {
         vm.events.collect { event ->
             when (event) {
-                is EntryEvent.Saved -> messenger.show(event.message)
-                is EntryEvent.Deleted -> messenger.show("Entry deleted", "Undo") { vm.restore(event.tx) }
+                is EntryEvent.Saved -> {
+                    haptic.success()
+                    celebrate(
+                        com.allenpeter.dailytracker.ui.Celebration.Saved(
+                            when {
+                                state.isEditing -> "Updated"
+                                state.type == TxType.INCOME -> "Income saved"
+                                else -> "Expense saved"
+                            },
+                        ),
+                    )
+                    messenger.show(event.message)
+                }
+                is EntryEvent.Deleted -> {
+                    haptic.heavy()
+                    messenger.show("Entry deleted", "Undo") { vm.restore(event.tx) }
+                }
             }
             onDone()
         }
@@ -138,6 +155,7 @@ fun EntryScreen(onDone: () -> Unit) {
 
         // Expense / Income switch
         TypeSwitch(state.type) {
+            if (it != state.type) haptic.tick()
             focusManager.clearFocus()
             vm.onType(it)
         }
@@ -163,6 +181,7 @@ fun EntryScreen(onDone: () -> Unit) {
             ) {
                 Text("Category", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 CategoryChips(state.type, state.category) {
+                    haptic.tick()
                     focusManager.clearFocus()
                     vm.onCategory(it)
                 }

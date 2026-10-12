@@ -63,8 +63,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -168,7 +166,10 @@ fun AppRoot(
         if (shortcut != null) onShortcutHandled()
     }
 
-    CompositionLocalProvider(LocalMessenger provides messenger) {
+    var celebration by remember { mutableStateOf<Celebration?>(null) }
+    val celebrate: (Celebration) -> Unit = remember { { c -> celebration = c } }
+
+    CompositionLocalProvider(LocalMessenger provides messenger, LocalCelebrate provides celebrate) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             NavHost(
                 navController = navController,
@@ -252,6 +253,8 @@ fun AppRoot(
                     .navigationBarsPadding()
                     .padding(bottom = if (showBottomBar) 96.dp else 12.dp),
             )
+
+            CelebrationOverlay(celebration, onFinished = { celebration = null })
         }
 
         if (showChooser) {
@@ -278,7 +281,7 @@ fun AppRoot(
                 onSave = {
                     quick.save(it)
                     newTaskDay = null
-                    messenger.show("Task added")
+                    celebrate(Celebration.Saved("Task added"))
                 },
             )
         }
@@ -290,7 +293,7 @@ fun AppRoot(
 private fun FloatingNav(currentRoute: String?, onTab: (String) -> Unit, onAdd: () -> Unit) {
     val c = Tracker.colors
     val shape = RoundedCornerShape(24.dp)
-    val haptic = LocalHapticFeedback.current
+    val haptic = rememberHaptics()
     Box(
         Modifier
             .fillMaxWidth()
@@ -312,15 +315,21 @@ private fun FloatingNav(currentRoute: String?, onTab: (String) -> Unit, onAdd: (
             Spacer(Modifier.weight(1f))
             rightTabs.forEach { NavItem(it, currentRoute == it.route, Modifier.weight(1f)) { onTab(it.route) } }
         }
+        val plusPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Box(
             Modifier
                 .offset(y = (-26).dp)
+                .pressScale(plusPress)
                 .size(60.dp)
                 .shadow(10.dp, CircleShape, spotColor = MaterialTheme.colorScheme.primary)
                 .clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primary)
-                .clickable(onClickLabel = "Add a task or money") {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                .clickable(
+                    interactionSource = plusPress,
+                    indication = androidx.compose.material3.ripple(),
+                    onClickLabel = "Add a task or money",
+                ) {
+                    haptic.click()
                     onAdd()
                 }
                 .semantics { contentDescription = "Add" },
@@ -333,11 +342,15 @@ private fun FloatingNav(currentRoute: String?, onTab: (String) -> Unit, onAdd: (
 
 @Composable
 private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val haptic = rememberHaptics()
     val color = if (selected) MaterialTheme.colorScheme.primary else Tracker.colors.faint
     Column(
         modifier
             .height(68.dp)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick),
+            .selectable(selected = selected, role = Role.Tab) {
+                if (!selected) haptic.tick()
+                onClick()
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -414,12 +427,18 @@ private fun ChoiceCard(
     compact: Boolean = false,
 ) {
     val shape = RoundedCornerShape(20.dp)
+    val haptic = rememberHaptics()
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Row(
         modifier
+            .pressScale(press)
             .fillMaxWidth()
             .clip(shape)
             .background(soft)
-            .clickable(onClick = onClick)
+            .clickable(interactionSource = press, indication = androidx.compose.material3.ripple()) {
+                haptic.click()
+                onClick()
+            }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

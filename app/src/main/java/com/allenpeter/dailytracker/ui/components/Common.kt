@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import com.allenpeter.dailytracker.domain.Category
 import com.allenpeter.dailytracker.domain.Money
 import com.allenpeter.dailytracker.domain.TxType
+import com.allenpeter.dailytracker.ui.pressScale
 import com.allenpeter.dailytracker.ui.theme.Tracker
 
 fun Long.toColor(): Color = Color(this.toInt())
@@ -183,6 +184,7 @@ fun SegmentedTabs(
     selectedColor: Color = Tracker.colors.card,
     selectedContent: Color = MaterialTheme.colorScheme.onSurface,
 ) {
+    val haptic = com.allenpeter.dailytracker.ui.rememberHaptics()
     Row(
         modifier
             .fillMaxWidth()
@@ -200,7 +202,10 @@ fun SegmentedTabs(
                     .height(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(bg)
-                    .selectable(selected = selected, role = Role.Tab) { onSelect(i) },
+                    .selectable(selected = selected, role = Role.Tab) {
+                        if (!selected) haptic.tick()
+                        onSelect(i)
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -361,10 +366,12 @@ fun PrimaryButton(
     container: Color = MaterialTheme.colorScheme.primary,
     content: Color = MaterialTheme.colorScheme.onPrimary,
 ) {
+    val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().height(56.dp),
+        interactionSource = press,
+        modifier = modifier.pressScale(press).fillMaxWidth().height(56.dp),
         shape = RoundedCornerShape(18.dp),
         colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
     ) {

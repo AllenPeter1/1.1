@@ -281,3 +281,17 @@ class PaymentTest {
         assertEquals(4, Payment.choices.size)
     }
 }
+
+class NetSummaryTest {
+    private val fmt: (Long) -> String = { "AED " + Money.plain(it) }
+
+    @Test fun messages() {
+        assertNull(NetSummary.message(0, 0, fmt))
+        assertEquals("No income logged yet — AED 25.00 went out.", NetSummary.message(0, 2500, fmt))
+        assertEquals("You kept 25% of what came in — AED 250.00 saved.", NetSummary.message(100000, 75000, fmt))
+        assertEquals("You spent AED 100.00 more than you earned.", NetSummary.message(50000, 60000, fmt))
+        assertEquals("You spent exactly what came in.", NetSummary.message(5000, 5000, fmt))
+        assertNull(NetSummary.keptPercent(0, 10))
+        assertEquals(-20, NetSummary.keptPercent(50000, 60000))
+    }
+}

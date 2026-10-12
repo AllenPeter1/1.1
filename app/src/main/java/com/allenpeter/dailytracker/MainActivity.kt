@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allenpeter.dailytracker.data.AppSettings
 import com.allenpeter.dailytracker.security.AppLock
 import com.allenpeter.dailytracker.ui.AppRoot
+import com.allenpeter.dailytracker.ui.Haptics
 import com.allenpeter.dailytracker.ui.ShortcutAction
 import com.allenpeter.dailytracker.ui.components.PrimaryButton
 import com.allenpeter.dailytracker.ui.intro.IntroScreen
@@ -74,6 +75,7 @@ class MainActivity : FragmentActivity() {
                 .collectAsStateWithLifecycle(initialValue = null as AppSettings?)
             val s = settings
             if (s != null) {
+                Haptics.enabled = s.haptics
                 DailyTrackerTheme(themeMode = s.themeMode, accent = s.accent) {
                     when {
                         !s.onboarded -> IntroScreen(
@@ -106,6 +108,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        val c = (application as DailyTrackerApp).container
+        c.appScope.launch { runCatching { com.allenpeter.dailytracker.widget.TodayWidget.refresh(applicationContext) } }
         if (backgroundedAt > 0 && SystemClock.elapsedRealtime() - backgroundedAt > LOCK_AFTER_MS) locked = true
     }
 

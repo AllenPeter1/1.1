@@ -1,0 +1,201 @@
+package com.allenpeter.dailytracker.ui.components
+
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** Part of the day, from the clock hour; matches the greeting text. */
+enum class DayPhase(val description: String) {
+    MORNING("Sunrise"),
+    AFTERNOON("Sunny afternoon"),
+    EVENING("Sunset, the moon coming up"),
+    NIGHT("Night sky with the moon and stars");
+
+    companion object {
+        fun of(hour: Int): DayPhase = when (hour) {
+            in 5..11 -> MORNING
+            in 12..16 -> AFTERNOON
+            in 17..20 -> EVENING
+            else -> NIGHT
+        }
+    }
+}
+
+private val SunColor = Color(0xFFFDB022)
+private val SunGlow = Color(0x55FDB022)
+private val MoonColor = Color(0xFFF4F1DE)
+private val HillDay = Color(0xFF7CC49A)
+private val HillDusk = Color(0xFF5B4B8A)
+private val HillNight = Color(0xFF1E2A4A)
+
+/**
+ * A little animated sky beside the greeting: the sun rises in the morning, shines in the
+ * afternoon, sets while the moon comes up in the evening, and the moon and stars glow at night.
+ * The scene plays once when Home opens, then keeps a gentle loop (turning rays, twinkling stars).
+ * Respects the phone's "remove animations" setting.
+ */
+@Composable
+fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
+    val phase = DayPhase.of(hour)
+    val context = LocalContext.current
+    val reduceMotion = remember {
+        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+            .getOrDefault(false)
+    }
+    val scene = remember(phase) { Animatable(if (reduceMotion) 1f else 0f) }
+    LaunchedEffect(phase) {
+        if (!reduceMotion) scene.animateTo(1f, tween(2200, easing = FastOutSlowInEasing))
+    }
+    val loop = rememberInfiniteTransition(label = "sky")
+    val spin by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "rays")
+    val twinkle by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "stars")
+    val p = scene.value
+    val rays = if (reduceMotion) 0f else spin
+    val tw = if (reduceMotion) 0.5f else twinkle
+
+    Canvas(
+        modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.3f))
+            .semantics { contentDescription = phase.description },
+    ) {
+        when (phase) {
+            DayPhase.MORNING -> morning(p, rays)
+            DayPhase.AFTERNOON -> afternoon(p, rays)
+            DayPhase.EVENING -> evening(p, tw)
+            DayPhase.NIGHT -> night(p, tw)
+        }
+    }
+}
+
+// ---- scenes ----
+
+private fun DrawScope.morning(p: Float, rays: Float) {
+    drawRect(lerp(Color(0xFFFFD8B8), Color(0xFFCFE8FF), p))
+    val w = size.width
+    val horizon = size.height * 0.74f
+    val sunY = lerp(size.height * 0.95f, size.height * 0.42f, p)
+    clipRect(bottom = horizon) { sun(Offset(w * 0.5f, sunY), w * 0.17f, rays, alpha = p) }
+    hill(HillDay, horizon)
+}
+
+private fun DrawScope.afternoon(p: Float, rays: Float) {
+    drawRect(Color(0xFFBFE3FF))
+    val w = size.width
+    val scale = 0.7f + 0.3f * p
+    sun(Offset(w * 0.5f, size.height * 0.42f), w * 0.18f * scale, rays, alpha = 1f)
+    cloud(Offset(lerp(-w * 0.2f, w * 0.28f, p), size.height * 0.68f), w * 0.11f)
+    hill(HillDay, size.height * 0.82f)
+}
+
+private fun DrawScope.evening(p: Float, tw: Float) {
+    // Sky shifts from sunset orange to dusk purple while the sun sinks and the moon rises.
+    val sky = lerp(Color(0xFFFFB38A), Color(0xFF4B3F86), p)
+    drawRect(sky)
+    val w = size.width
+    val horizon = size.height * 0.74f
+    if (p > 0.45f) stars((p - 0.45f) / 0.55f, tw)
+    val sunP = (p / 0.65f).coerceIn(0f, 1f)
+    val sunY = lerp(size.height * 0.45f, size.height * 0.98f, sunP)
+    clipRect(bottom = horizon) { sun(Offset(w * 0.38f, sunY), w * 0.17f, 0f, alpha = 1f - sunP * 0.3f, warm = true) }
+    val moonP = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+    if (moonP > 0f) {
+        moon(Offset(w * 0.72f, lerp(size.height * 0.62f, size.height * 0.3f, moonP)), w * 0.13f, sky, moonP)
+    }
+    hill(lerp(HillDay, HillDusk, p), horizon)
+}
+
+private fun DrawScope.night(p: Float, tw: Float) {
+    val sky = Color(0xFF1B2547)
+    drawRect(sky)
+    val w = size.width
+    stars(p, tw)
+    moon(Offset(w * 0.6f, lerp(size.height * 0.7f, size.height * 0.36f, p)), w * 0.17f, sky, p)
+    hill(HillNight, size.height * 0.8f)
+}
+
+// ---- pieces ----
+
+private fun DrawScope.sun(c: Offset, r: Float, rays: Float, alpha: Float, warm: Boolean = false) {
+    val color = if (warm) Color(0xFFFF8A3D) else SunColor
+    drawCircle(SunGlow.copy(alpha = SunGlow.alpha * alpha), r * 1.7f, c)
+    if (!warm) {
+        rotate(rays, c) {
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0)
+                val from = Offset(c.x + cos(a).toFloat() * r * 1.3f, c.y + sin(a).toFloat() * r * 1.3f)
+                val to = Offset(c.x + cos(a).toFloat() * r * 1.75f, c.y + sin(a).toFloat() * r * 1.75f)
+                drawLine(color.copy(alpha = alpha), from, to, strokeWidth = r * 0.22f, cap = StrokeCap.Round)
+            }
+        }
+    }
+    drawCircle(color.copy(alpha = alpha), r, c)
+}
+
+/** Crescent: a full disc with a sky-coloured disc nudged over it. */
+private fun DrawScope.moon(c: Offset, r: Float, sky: Color, alpha: Float) {
+    drawCircle(MoonColor.copy(alpha = 0.18f * alpha), r * 1.8f, c)
+    drawCircle(MoonColor.copy(alpha = alpha), r, c)
+    drawCircle(sky, r * 0.86f, Offset(c.x + r * 0.45f, c.y - r * 0.25f))
+}
+
+private val StarSpots = listOf(0.15f to 0.18f, 0.32f to 0.1f, 0.85f to 0.15f, 0.22f to 0.42f, 0.9f to 0.48f, 0.48f to 0.22f, 0.7f to 0.08f)
+
+private fun DrawScope.stars(appear: Float, tw: Float) {
+    StarSpots.forEachIndexed { i, (x, y) ->
+        val phase = if (i % 2 == 0) tw else 1f - tw
+        val a = appear * (0.45f + 0.55f * phase)
+        drawCircle(Color.White.copy(alpha = a), size.width * (0.018f + 0.01f * phase), Offset(size.width * x, size.height * y))
+    }
+}
+
+private fun DrawScope.cloud(c: Offset, r: Float) {
+    val white = Color.White.copy(alpha = 0.95f)
+    drawCircle(white, r, c)
+    drawCircle(white, r * 1.3f, Offset(c.x + r * 1.2f, c.y - r * 0.4f))
+    drawCircle(white, r, Offset(c.x + r * 2.4f, c.y))
+}
+
+private fun DrawScope.hill(color: Color, top: Float) {
+    val path = Path().apply {
+        moveTo(0f, top + size.height * 0.04f)
+        quadraticBezierTo(size.width * 0.3f, top - size.height * 0.06f, size.width * 0.6f, top + size.height * 0.02f)
+        quadraticBezierTo(size.width * 0.82f, top + size.height * 0.08f, size.width, top - size.height * 0.02f)
+        lineTo(size.width, size.height)
+        lineTo(0f, size.height)
+        close()
+    }
+    drawPath(path, color)
+}
+
+private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t

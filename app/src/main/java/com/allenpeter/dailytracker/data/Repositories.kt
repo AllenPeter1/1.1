@@ -47,6 +47,8 @@ data class AppSettings(
     val appLock: Boolean = false,
     /** First-run welcome finished. */
     val onboarded: Boolean = false,
+    /** Vibrate on taps, saves and deletes. */
+    val haptics: Boolean = true,
 ) {
     val checkInTime: LocalTime get() = LocalTime.of(checkInMinutes / 60, checkInMinutes % 60)
 }
@@ -65,6 +67,7 @@ class SettingsRepository(private val context: Context) {
         val checkInMinutes = intPreferencesKey("check_in_minutes")
         val appLock = booleanPreferencesKey("app_lock")
         val onboarded = booleanPreferencesKey("onboarded")
+        val haptics = booleanPreferencesKey("haptics")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -81,6 +84,7 @@ class SettingsRepository(private val context: Context) {
                 appLock = p[Keys.appLock] ?: false,
                 // People upgrading from 1.0 already have a currency saved: don't show them the welcome.
                 onboarded = p[Keys.onboarded] ?: (p[Keys.currency] != null),
+                haptics = p[Keys.haptics] ?: true,
             )
         }
 
@@ -94,6 +98,7 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDailyCheckIn(on: Boolean) = context.dataStore.edit { it[Keys.checkIn] = on }
     suspend fun setCheckInMinutes(minutes: Int) = context.dataStore.edit { it[Keys.checkInMinutes] = minutes.coerceIn(0, 24 * 60 - 1) }
     suspend fun setAppLock(on: Boolean) = context.dataStore.edit { it[Keys.appLock] = on }
+    suspend fun setHaptics(on: Boolean) = context.dataStore.edit { it[Keys.haptics] = on }
 
     suspend fun finishOnboarding(currencyCode: String, budgetCents: Long) = context.dataStore.edit {
         it[Keys.currency] = currencyCode

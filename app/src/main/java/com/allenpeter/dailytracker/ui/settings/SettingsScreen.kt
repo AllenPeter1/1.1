@@ -57,6 +57,7 @@ import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.TableView
+import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -281,6 +282,18 @@ fun SettingsScreen() {
                     },
                 )
             }
+            SwitchRow(
+                Icons.Rounded.Vibration,
+                "Vibration",
+                "A short buzz when you add, save, tick or delete",
+                checked = s.haptics,
+                onCheckedChange = { on ->
+                    vm.setHaptics(on)
+                    if (on) com.allenpeter.dailytracker.ui.Haptics(context).also {
+                        com.allenpeter.dailytracker.ui.Haptics.enabled = true
+                    }.success()
+                },
+            )
             val widgets = remember { AppWidgetManager.getInstance(context) }
             if (widgets != null && widgets.isRequestPinAppWidgetSupported) {
                 SettingRow(Icons.Rounded.Widgets, "Add home-screen widget", "See today's tasks and spending at a glance") {

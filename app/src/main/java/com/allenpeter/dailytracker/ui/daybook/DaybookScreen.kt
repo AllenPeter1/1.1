@@ -1,6 +1,10 @@
 package com.allenpeter.dailytracker.ui.daybook
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import com.allenpeter.dailytracker.domain.NetSummary
+import com.allenpeter.dailytracker.ui.components.DonutChart
+import com.allenpeter.dailytracker.ui.components.Slice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -105,6 +109,9 @@ fun DaybookScreen(
             )
         }
         item(key = "balance") { BalanceCard(state) }
+        if (state.totals.totalCents > 0) {
+            item(key = "split") { MoneySplitCard(state) }
+        }
         item(key = "budget") {
             BudgetCard(state.insight, state.currencyCode, onEdit = { editBudget = true })
         }
@@ -313,5 +320,115 @@ private fun CategoryBarRow(bar: CategoryBar, currency: String) {
                 )
             }
         }
+    }
+}
+
+/**
+ * "Where do I stand?" — a donut of money in vs money out with the net in the middle, or a donut of
+ * spending by category. Works for any period, with or without a budget.
+ */
+@Composable
+private fun MoneySplitCard(state: DaybookUiState) {
+    val c = Tracker.colors
+    var byCategory by rememberSaveable { mutableStateOf(false) }
+    val currency = state.currencyCode
+    val t = state.totals
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (byCategory) "Spending by category" else "Money in vs out",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        SegmentedTabs(
+            options = listOf("In vs out", "By category"),
+            selectedIndex = if (byCategory) 1 else 0,
+            onSelect = { byCategory = it == 1 },
+        )
+        Spacer(Modifier.height(16.dp))
+        if (!byCategory) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DonutChart(
+                    slices = listOf(Slice(t.incomeCents.toFloat(), c.income), Slice(t.expenseCents.toFloat(), c.expense)),
+                    size = 150.dp,
+                    thickness = 20.dp,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Net", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val (net, netColor) = netAmount(t.netCents, currency)
+                        Text(
+                            net,
+                            style = NumberStyles.small,
+                            color = netColor,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LegendRow(c.income, "Money in", Money.format(t.incomeCents, currency), percent(t.incomeCents, t.totalCents))
+                    LegendRow(c.expense, "Money out", Money.format(t.expenseCents, currency), percent(t.expenseCents, t.totalCents))
+                }
+            }
+            NetSummary.message(t.incomeCents, t.expenseCents) { Money.format(it, currency) }?.let { msg ->
+                Spacer(Modifier.height(14.dp))
+                val good = t.netCents >= 0 && t.incomeCents > 0
+                Text(
+                    msg,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (good) c.income else if (t.incomeCents > 0) c.expense else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else if (state.bars.isEmpty()) {
+            Text("No spending in this period yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            val top = state.bars.take(5)
+            val rest = state.bars.drop(5).sumOf { it.totalCents }
+            val colors = top.map { categoryColor(it.category) }
+            val otherColor = c.faint
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                DonutChart(
+                    slices = top.mapIndexed { i, b -> Slice(b.totalCents.toFloat(), colors[i]) } +
+                        (if (rest > 0) listOf(Slice(rest.toFloat(), otherColor)) else emptyList()),
+                    size = 150.dp,
+                    thickness = 20.dp,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Spent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            Money.format(t.expenseCents, currency),
+                            style = NumberStyles.small,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    top.forEachIndexed { i, b ->
+                        LegendRow(colors[i], b.category.short, null, "${(b.share * 100).roundToInt()}%")
+                    }
+                    if (rest > 0) LegendRow(otherColor, "Others", null, percent(rest, t.expenseCents))
+                }
+            }
+        }
+    }
+}
+
+private fun percent(part: Long, whole: Long): String = if (whole <= 0) "0%" else "${(part * 100.0 / whole).roundToInt()}%"
+
+@Composable
+private fun LegendRow(color: androidx.compose.ui.graphics.Color, label: String, amount: String?, pct: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(12.dp).clip(RoundedCornerShape(4.dp)).background(color))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            if (amount != null) Text(amount, style = NumberStyles.small, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        Text(pct, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

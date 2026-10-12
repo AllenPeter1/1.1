@@ -1,294 +1,412 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/widget_root"
+<!-- Colours are applied in TodayWidget.kt from the app's Theme and Accent settings. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:layout_height="match_parent">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <ImageView
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:background="@drawable/widget_accent_dot"
-            android:contentDescription="@null"
-            android:padding="5dp"
-            android:src="@drawable/ic_notification" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="@string/widget_title"
-            android:textColor="@color/widget_text"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/widget_tasks"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:gravity="end"
-            android:maxLines="1"
-            android:text="@string/widget_loading"
-            android:textColor="@color/widget_muted"
-            android:textSize="13sp" />
-    </LinearLayout>
-
-    <TextView
-        android:id="@+id/widget_spent"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:maxLines="1"
-        android:textColor="@color/widget_muted"
-        android:textSize="13sp" />
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_weight="1"
-        android:orientation="vertical">
-
-        <TextView
-            android:id="@+id/widget_empty"
+    <ImageView
+            android:id="@+id/widget_bg"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/widget_empty"
-            android:textColor="@color/widget_muted"
-            android:textSize="14sp"
-            android:visibility="gone" />
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_24" />
+
+    <LinearLayout
+        android:id="@+id/widget_root"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="12dp">
 
         <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <FrameLayout
+                android:layout_width="26dp"
+                android:layout_height="26dp">
+
+                <ImageView
+            android:id="@+id/widget_logo_bg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_10" />
+
+                <ImageView
+                    android:id="@+id/widget_logo"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:padding="5dp"
+                    android:src="@drawable/ic_notification" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="@string/widget_title"
+                android:textColor="@color/widget_text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_tasks"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:gravity="end"
+                android:maxLines="1"
+                android:text="@string/widget_loading"
+                android:textColor="@color/widget_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/widget_spent"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:maxLines="1"
+            android:textColor="@color/widget_muted"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/widget_empty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/widget_empty"
+                android:textColor="@color/widget_muted"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+        <FrameLayout
             android:id="@+id/widget_row_0"
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginTop="4dp"
-            android:background="@drawable/widget_row_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:visibility="gone">
 
-            <FrameLayout
-                android:id="@+id/widget_check_0"
-                android:layout_width="40dp"
-                android:layout_height="40dp">
+            <ImageView
+            android:id="@+id/widget_row_bg_0"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_12" />
 
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@string/widget_mark_done"
-                    android:src="@drawable/widget_check_ring" />
-            </FrameLayout>
-
-            <TextView
-                android:id="@+id/widget_text_0"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:ellipsize="end"
                 android:gravity="center_vertical"
-                android:maxLines="1"
-                android:paddingEnd="10dp"
-                android:textColor="@color/widget_text"
-                android:textSize="14sp" />
-        </LinearLayout>
+                android:orientation="horizontal">
 
-        <LinearLayout
+                <FrameLayout
+                    android:id="@+id/widget_check_0"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp">
+
+                    <ImageView
+                        android:id="@+id/widget_ring_0"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/widget_mark_done"
+                        android:src="@drawable/widget_ring" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_text_0"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/widget_text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/widget_row_1"
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginTop="4dp"
-            android:background="@drawable/widget_row_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:visibility="gone">
 
-            <FrameLayout
-                android:id="@+id/widget_check_1"
-                android:layout_width="40dp"
-                android:layout_height="40dp">
+            <ImageView
+            android:id="@+id/widget_row_bg_1"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_12" />
 
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@string/widget_mark_done"
-                    android:src="@drawable/widget_check_ring" />
-            </FrameLayout>
-
-            <TextView
-                android:id="@+id/widget_text_1"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:ellipsize="end"
                 android:gravity="center_vertical"
-                android:maxLines="1"
-                android:paddingEnd="10dp"
-                android:textColor="@color/widget_text"
-                android:textSize="14sp" />
-        </LinearLayout>
+                android:orientation="horizontal">
 
-        <LinearLayout
+                <FrameLayout
+                    android:id="@+id/widget_check_1"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp">
+
+                    <ImageView
+                        android:id="@+id/widget_ring_1"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/widget_mark_done"
+                        android:src="@drawable/widget_ring" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_text_1"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/widget_text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/widget_row_2"
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginTop="4dp"
-            android:background="@drawable/widget_row_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:visibility="gone">
 
-            <FrameLayout
-                android:id="@+id/widget_check_2"
-                android:layout_width="40dp"
-                android:layout_height="40dp">
+            <ImageView
+            android:id="@+id/widget_row_bg_2"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_12" />
 
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@string/widget_mark_done"
-                    android:src="@drawable/widget_check_ring" />
-            </FrameLayout>
-
-            <TextView
-                android:id="@+id/widget_text_2"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:ellipsize="end"
                 android:gravity="center_vertical"
-                android:maxLines="1"
-                android:paddingEnd="10dp"
-                android:textColor="@color/widget_text"
-                android:textSize="14sp" />
-        </LinearLayout>
+                android:orientation="horizontal">
 
-        <LinearLayout
+                <FrameLayout
+                    android:id="@+id/widget_check_2"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp">
+
+                    <ImageView
+                        android:id="@+id/widget_ring_2"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/widget_mark_done"
+                        android:src="@drawable/widget_ring" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_text_2"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/widget_text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/widget_row_3"
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginTop="4dp"
-            android:background="@drawable/widget_row_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:visibility="gone">
 
-            <FrameLayout
-                android:id="@+id/widget_check_3"
-                android:layout_width="40dp"
-                android:layout_height="40dp">
+            <ImageView
+            android:id="@+id/widget_row_bg_3"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_12" />
 
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@string/widget_mark_done"
-                    android:src="@drawable/widget_check_ring" />
-            </FrameLayout>
-
-            <TextView
-                android:id="@+id/widget_text_3"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:ellipsize="end"
                 android:gravity="center_vertical"
-                android:maxLines="1"
-                android:paddingEnd="10dp"
-                android:textColor="@color/widget_text"
-                android:textSize="14sp" />
-        </LinearLayout>
+                android:orientation="horizontal">
 
-        <LinearLayout
+                <FrameLayout
+                    android:id="@+id/widget_check_3"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp">
+
+                    <ImageView
+                        android:id="@+id/widget_ring_3"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/widget_mark_done"
+                        android:src="@drawable/widget_ring" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_text_3"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/widget_text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/widget_row_4"
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginTop="4dp"
-            android:background="@drawable/widget_row_bg"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
             android:visibility="gone">
 
-            <FrameLayout
-                android:id="@+id/widget_check_4"
-                android:layout_width="40dp"
-                android:layout_height="40dp">
+            <ImageView
+            android:id="@+id/widget_row_bg_4"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_12" />
 
-                <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_gravity="center"
-                    android:contentDescription="@string/widget_mark_done"
-                    android:src="@drawable/widget_check_ring" />
-            </FrameLayout>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <FrameLayout
+                    android:id="@+id/widget_check_4"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp">
+
+                    <ImageView
+                        android:id="@+id/widget_ring_4"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:layout_gravity="center"
+                        android:contentDescription="@string/widget_mark_done"
+                        android:src="@drawable/widget_ring" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/widget_text_4"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="center_vertical"
+                    android:maxLines="1"
+                    android:paddingEnd="10dp"
+                    android:textColor="@color/widget_text"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </FrameLayout>
 
             <TextView
-                android:id="@+id/widget_text_4"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:gravity="center_vertical"
-                android:maxLines="1"
-                android:paddingEnd="10dp"
-                android:textColor="@color/widget_text"
-                android:textSize="14sp" />
+                android:id="@+id/widget_more"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:paddingStart="4dp"
+                android:textColor="@color/widget_muted"
+                android:textSize="12sp"
+                android:visibility="gone" />
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/widget_more"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:paddingStart="4dp"
-            android:textColor="@color/widget_muted"
-            android:textSize="12sp"
-            android:visibility="gone" />
-    </LinearLayout>
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:orientation="horizontal">
-
-        <TextView
+        <FrameLayout
             android:id="@+id/widget_add_task"
             android:layout_width="0dp"
             android:layout_height="40dp"
-            android:layout_weight="1"
-            android:background="@drawable/widget_button_bg"
-            android:gravity="center"
-            android:text="@string/widget_add_task"
-            android:textColor="@color/widget_button_text"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:layout_weight="1">
 
-        <TextView
+            <ImageView
+            android:id="@+id/widget_add_task_bg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_14" />
+
+            <TextView
+                android:id="@+id/widget_add_task_label"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="@string/widget_add_task"
+                android:textColor="@color/widget_button_text"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+
+        <FrameLayout
             android:id="@+id/widget_add_money"
             android:layout_width="0dp"
             android:layout_height="40dp"
-            android:layout_marginStart="8dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_button_bg"
-            android:gravity="center"
-            android:text="@string/widget_add_money"
-            android:textColor="@color/widget_button_text"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:layout_marginStart="8dp">
+
+            <ImageView
+            android:id="@+id/widget_add_money_bg"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@null"
+            android:scaleType="fitXY"
+            android:src="@drawable/widget_shape_14" />
+
+            <TextView
+                android:id="@+id/widget_add_money_label"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:gravity="center"
+                android:text="@string/widget_add_money"
+                android:textColor="@color/widget_button_text"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </FrameLayout>
+        </LinearLayout>
     </LinearLayout>
-</LinearLayout>
+</FrameLayout>

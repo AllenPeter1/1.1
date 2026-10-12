@@ -101,6 +101,7 @@ fun TaskSheet(
     var notificationsBlocked by remember { mutableStateOf(false) }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptic = com.allenpeter.dailytracker.ui.rememberHaptics()
     val focus = remember { FocusRequester() }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         notificationsBlocked = !granted
@@ -119,6 +120,7 @@ fun TaskSheet(
 
     fun save() {
         if (text.isBlank()) return
+        haptic.success()
         val minutes = remindMinutes
         val day = epochDay ?: if (minutes != null) today.toEpochDay() else null
         val remindAt = if (minutes != null && day != null) {
