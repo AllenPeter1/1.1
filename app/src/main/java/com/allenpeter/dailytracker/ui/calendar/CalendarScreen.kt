@@ -1,0 +1,292 @@
+package com.allenpeter.dailytracker.ui.calendar
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.EventNote
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.allenpeter.dailytracker.data.db.TaskEntity
+import com.allenpeter.dailytracker.domain.Dates
+import com.allenpeter.dailytracker.ui.LocalMessenger
+import com.allenpeter.dailytracker.ui.appViewModel
+import com.allenpeter.dailytracker.ui.components.EmptyState
+import com.allenpeter.dailytracker.ui.components.TxRow
+import com.allenpeter.dailytracker.ui.components.netAmount
+import com.allenpeter.dailytracker.ui.tasks.NavClearance
+import com.allenpeter.dailytracker.ui.tasks.TaskRow
+import com.allenpeter.dailytracker.ui.tasks.TaskSheet
+import com.allenpeter.dailytracker.ui.theme.NumberStyles
+import com.allenpeter.dailytracker.ui.theme.Tracker
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+@Composable
+fun CalendarScreen(
+    onSelectedDay: (LocalDate) -> Unit,
+    onOpenEntry: (Long) -> Unit,
+) {
+    val vm = appViewModel { c, _ -> CalendarViewModel(c.repository, c.settingsRepository) }
+    val state by vm.state.collectAsStateWithLifecycle()
+    val messenger = LocalMessenger.current
+    var editing by remember { mutableStateOf<TaskEntity?>(null) }
+
+    LaunchedEffect(state.selected) { onSelectedDay(state.selected) }
+
+    fun deleteWithUndo(task: TaskEntity) {
+        vm.delete(task)
+        messenger.show("Task deleted", "Undo") { vm.restore(task) }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = NavClearance),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "month") {
+            MonthHeader(
+                month = state.month,
+                showToday = state.month != YearMonth.from(state.today) || state.selected != state.today,
+                onPrev = vm::previousMonth,
+                onNext = vm::nextMonth,
+                onToday = vm::goToday,
+            )
+        }
+        item(key = "grid") {
+            MonthGrid(
+                month = state.month,
+                today = state.today,
+                selected = state.selected,
+                busy = state.busyDays,
+                onSelect = vm::select,
+                onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
+            )
+        }
+        item(key = "divider") { HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Tracker.colors.line) }
+        item(key = "dayTitle") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    dayTitle(state.selected, state.today),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                if (state.dayTx.isNotEmpty()) {
+                    val (text, color) = netAmount(state.dayTotals.netCents, state.currencyCode)
+                    Text(text, style = NumberStyles.small, color = color)
+                }
+            }
+        }
+        if (state.dayTasks.isEmpty() && state.dayTx.isEmpty()) {
+            item(key = "empty") {
+                EmptyState(
+                    icon = Icons.AutoMirrored.Rounded.EventNote,
+                    title = "Free day",
+                    message = "Nothing planned or spent. Tap + to add a task or money for this day.",
+                )
+            }
+        }
+        items(state.dayTasks, key = { "t" + it.id }) { task ->
+            TaskRow(
+                task = task,
+                today = state.today,
+                showDate = false,
+                onToggle = { vm.toggle(task) },
+                onEdit = { editing = task },
+                onDelete = { deleteWithUndo(task) },
+                modifier = Modifier.animateItem(),
+            )
+        }
+        items(state.dayTx, key = { "x" + it.id }) { tx ->
+            TxRow(tx = tx, currencyCode = state.currencyCode, onOpen = { onOpenEntry(tx.id) }, modifier = Modifier.animateItem())
+        }
+    }
+
+    editing?.let { task ->
+        TaskSheet(
+            initial = task,
+            defaultDay = null,
+            onDismiss = { editing = null },
+            onSave = {
+                vm.save(it)
+                editing = null
+            },
+            onDelete = {
+                editing = null
+                deleteWithUndo(task)
+            },
+        )
+    }
+}
+
+private fun dayTitle(day: LocalDate, today: LocalDate): String {
+    val short = day.format(DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()))
+    return when (day) {
+        today -> "Today, $short"
+        today.plusDays(1) -> "Tomorrow, $short"
+        today.minusDays(1) -> "Yesterday, $short"
+        else -> Dates.longDay(day)
+    }
+}
+
+@Composable
+private fun MonthHeader(
+    month: YearMonth,
+    showToday: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onToday: () -> Unit,
+) {
+    val name = month.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault())
+        .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    val title = if (month.year == LocalDate.now().year) name else "$name ${month.year}"
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title,
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.weight(1f).semantics { heading() },
+        )
+        if (showToday) TextButton(onClick = onToday) { Text("Today") }
+        IconButton(onClick = onPrev) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous month") }
+        IconButton(onClick = onNext) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next month") }
+    }
+}
+
+@Composable
+private fun MonthGrid(
+    month: YearMonth,
+    today: LocalDate,
+    selected: LocalDate,
+    busy: Set<LocalDate>,
+    onSelect: (LocalDate) -> Unit,
+    onSwipe: (forward: Boolean) -> Unit,
+) {
+    val first = remember { Dates.firstDayOfWeek() }
+    val labels = remember(first) { Dates.weekdayLabels(first).map { it.take(1).uppercase() } }
+    val cells = remember(month, first) { Dates.monthGrid(month, first) }
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val faint = Tracker.colors.faint
+    val ink = MaterialTheme.colorScheme.onSurface
+
+    Column(
+        Modifier.pointerInput(month) {
+            var total = 0f
+            detectHorizontalDragGestures(
+                onDragStart = { total = 0f },
+                onDragEnd = { if (total < -80f) onSwipe(true) else if (total > 80f) onSwipe(false) },
+            ) { _, amount -> total += amount }
+        },
+    ) {
+        Row(Modifier.fillMaxWidth()) {
+            labels.forEach {
+                Text(
+                    it,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = faint,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        cells.chunked(7).forEach { week ->
+            Row(Modifier.fillMaxWidth()) {
+                week.forEach { day ->
+                    Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.TopCenter) {
+                        if (day != null) {
+                            val isSel = day == selected
+                            val isToday = day == today
+                            val label = Dates.longDay(day) + (if (day in busy) ", has items" else "")
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
+                                    .semantics { contentDescription = label },
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSel) primary else Color.Transparent)
+                                        .then(if (isToday && !isSel) Modifier.border(1.5.dp, primary, CircleShape) else Modifier),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        day.dayOfMonth.toString(),
+                                        style = NumberStyles.small.copy(
+                                            fontWeight = if (isSel || isToday) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        ),
+                                        color = when {
+                                            isSel -> onPrimary
+                                            isToday -> primary
+                                            day.isBefore(today) -> faint
+                                            else -> ink
+                                        },
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .padding(top = 2.dp)
+                                        .size(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (day in busy && !isSel) primary else Color.Transparent),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

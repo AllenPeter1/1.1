@@ -1,0 +1,599 @@
+package com.allenpeter.dailytracker.ui.settings
+
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.AlarmOn
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CurrencyExchange
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PhonelinkSetup
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.TableView
+import androidx.compose.material.icons.rounded.Widgets
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.allenpeter.dailytracker.AppConfig
+import com.allenpeter.dailytracker.BuildConfig
+import com.allenpeter.dailytracker.data.Accent
+import com.allenpeter.dailytracker.data.ThemeMode
+import com.allenpeter.dailytracker.domain.Money
+import com.allenpeter.dailytracker.domain.ReminderTimes
+import com.allenpeter.dailytracker.reminders.Notifications
+import com.allenpeter.dailytracker.security.AppLock
+import com.allenpeter.dailytracker.security.findFragmentActivity
+import com.allenpeter.dailytracker.ui.LocalMessenger
+import com.allenpeter.dailytracker.ui.appViewModel
+import com.allenpeter.dailytracker.ui.components.BudgetDialog
+import com.allenpeter.dailytracker.ui.components.ConfirmDialog
+import com.allenpeter.dailytracker.ui.components.TimePickerSheet
+import com.allenpeter.dailytracker.ui.tasks.NavClearance
+import com.allenpeter.dailytracker.ui.theme.Tracker
+import com.allenpeter.dailytracker.ui.theme.accentSwatch
+import com.allenpeter.dailytracker.widget.TodayWidget
+import java.time.LocalDate
+import java.util.Currency
+import java.util.Locale
+
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, RESTORE, ERASE }
+
+@Composable
+fun SettingsScreen() {
+    val vm = appViewModel { c, _ -> SettingsViewModel(c) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+    val messenger = LocalMessenger.current
+    val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    var dialog by rememberSaveable { mutableStateOf(SettingsDialog.NONE) }
+    // Bumped on every resume so permission-dependent rows refresh after visiting system settings.
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose { }
+    }
+    val notificationsOn = remember(resumes) { Notifications.canPost(context) }
+    val exactOn = remember(resumes) { vm.canUseExactTiming() }
+    val lockAvailable = remember(resumes) { AppLock.isAvailable(context) }
+    LaunchedEffect(resumes) { if (resumes > 1) vm.rearm() }
+
+    LaunchedEffect(Unit) { vm.messages.collect { messenger.show(it) } }
+
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let(vm::exportCsv)
+    }
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(vm::backup)
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::restore)
+    }
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        resumes++
+        if (granted) vm.setCheckIn(true) else openNotificationSettings(context)
+    }
+
+    val s = settings ?: return
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = NavClearance),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Settings", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+        // ---- Appearance ----
+        GroupTitle("Appearance")
+        SettingsCard {
+            Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ThemeTile("Light", Icons.Rounded.LightMode, s.themeMode == ThemeMode.LIGHT, Modifier.weight(1f)) { vm.setTheme(ThemeMode.LIGHT) }
+                ThemeTile("Dark", Icons.Rounded.DarkMode, s.themeMode == ThemeMode.DARK, Modifier.weight(1f)) { vm.setTheme(ThemeMode.DARK) }
+                ThemeTile("Auto", Icons.Rounded.SettingsBrightness, s.themeMode == ThemeMode.SYSTEM, Modifier.weight(1f)) { vm.setTheme(ThemeMode.SYSTEM) }
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Accent colour", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Accent.entries.forEach { a ->
+                    val selected = a == s.accent
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(accentSwatch(a))
+                            .then(if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                            .selectable(selected = selected, role = Role.RadioButton) { vm.setAccent(a) }
+                            .semantics { contentDescription = a.label },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+            }
+        }
+
+        // ---- Money ----
+        GroupTitle("Money")
+        SettingsCard(padded = false) {
+            SettingRow(Icons.Rounded.CurrencyExchange, "Currency", currencyLabel(s.currencyCode)) { dialog = SettingsDialog.CURRENCY }
+            SettingRow(
+                Icons.Rounded.Savings,
+                "Monthly budget",
+                if (s.budgetCents > 0) Money.format(s.budgetCents, s.currencyCode) + " a month" else "Not set — tap to add one",
+            ) { dialog = SettingsDialog.BUDGET }
+        }
+
+        // ---- Reminders ----
+        GroupTitle("Reminders")
+        SettingsCard(padded = false) {
+            if (!notificationsOn) {
+                SettingRow(
+                    Icons.Rounded.NotificationsOff,
+                    "Notifications are off",
+                    "Turn them on so task reminders can ring",
+                    tint = Tracker.colors.expense,
+                ) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        openNotificationSettings(context)
+                    }
+                }
+            }
+            SwitchRow(
+                Icons.Rounded.NotificationsActive,
+                "Daily check-in",
+                if (s.dailyCheckIn) {
+                    "Every day at " + ReminderTimes.timeLabel(s.checkInTime, DateFormat.is24HourFormat(context)) + " · tap to change"
+                } else {
+                    "An evening nudge to log what you spent"
+                },
+                checked = s.dailyCheckIn,
+                onRowClick = { dialog = SettingsDialog.CHECK_IN_TIME },
+                onCheckedChange = { on ->
+                    if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsOn) {
+                        notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        vm.setCheckIn(on)
+                    }
+                },
+            )
+            if (!exactOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                SettingRow(
+                    Icons.Rounded.AlarmOn,
+                    "Ring reminders on time",
+                    "Allow \"Alarms & reminders\" so reminders aren't delayed",
+                ) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---- Security & extras ----
+        GroupTitle("Privacy & extras")
+        SettingsCard(padded = false) {
+            if (lockAvailable || s.appLock) {
+                SwitchRow(
+                    Icons.Rounded.Fingerprint,
+                    "App lock",
+                    "Ask for fingerprint or screen lock when opening",
+                    checked = s.appLock,
+                    onCheckedChange = { on ->
+                        val activity = context.findFragmentActivity()
+                        if (activity == null) {
+                            vm.setAppLock(on)
+                        } else {
+                            AppLock.authenticate(
+                                activity,
+                                if (on) "Turn on app lock" else "Turn off app lock",
+                                onSuccess = {
+                                    vm.setAppLock(on)
+                                    messenger.show(if (on) "App lock is on" else "App lock is off")
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+            val widgets = remember { AppWidgetManager.getInstance(context) }
+            if (widgets != null && widgets.isRequestPinAppWidgetSupported) {
+                SettingRow(Icons.Rounded.Widgets, "Add home-screen widget", "See today's tasks and spending at a glance") {
+                    runCatching { widgets.requestPinAppWidget(ComponentName(context, TodayWidget::class.java), null, null) }
+                }
+            } else {
+                SettingRow(
+                    Icons.Rounded.PhonelinkSetup,
+                    "Home-screen widget",
+                    "Long-press your home screen → Widgets → Daily Tracker",
+                    onClick = null,
+                )
+            }
+        }
+
+        // ---- Data ----
+        GroupTitle("Your data")
+        SettingsCard(padded = false) {
+            SettingRow(Icons.Rounded.Backup, "Save a backup", "Keep a copy in Drive, Downloads or anywhere", enabled = !busy) {
+                backupLauncher.launch("daily-tracker-backup-${LocalDate.now()}.json")
+            }
+            SettingRow(Icons.Rounded.Restore, "Restore a backup", "Replaces what's on this phone", enabled = !busy) {
+                dialog = SettingsDialog.RESTORE
+            }
+            SettingRow(Icons.Rounded.TableView, "Export to Excel (CSV)", "All money entries, for Excel or Google Sheets", enabled = !busy) {
+                csvLauncher.launch("daybook-${LocalDate.now()}.csv")
+            }
+            SettingRow(
+                Icons.Rounded.DeleteForever,
+                "Erase all data",
+                "Delete every task and entry from this phone",
+                enabled = !busy,
+                tint = Tracker.colors.expense,
+                titleColor = Tracker.colors.expense,
+            ) { dialog = SettingsDialog.ERASE }
+        }
+
+        SettingsCard(padded = false) {
+            SettingRow(
+                Icons.Rounded.PrivacyTip,
+                "Privacy policy",
+                "No account, no ads, no tracking",
+                trailing = Icons.AutoMirrored.Rounded.OpenInNew,
+            ) { runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) } }
+        }
+        Text(
+            "Daily Tracker ${BuildConfig.VERSION_NAME} · Everything stays on your phone",
+            style = MaterialTheme.typography.bodySmall,
+            color = Tracker.colors.faint,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        )
+    }
+
+    val cur = s
+    when (dialog) {
+        SettingsDialog.CURRENCY -> CurrencyDialog(
+            current = cur.currencyCode,
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onPick = {
+                vm.setCurrency(it)
+                dialog = SettingsDialog.NONE
+            },
+        )
+        SettingsDialog.BUDGET -> BudgetDialog(
+            currencyCode = cur.currencyCode,
+            currentCents = cur.budgetCents,
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onSave = {
+                vm.setBudget(it)
+                dialog = SettingsDialog.NONE
+            },
+        )
+        SettingsDialog.CHECK_IN_TIME -> TimePickerSheet(
+            initial = cur.checkInTime,
+            title = "Daily check-in time",
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onPicked = {
+                vm.setCheckInTime(it)
+                dialog = SettingsDialog.NONE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsOn) {
+                    notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+        )
+        SettingsDialog.RESTORE -> ConfirmDialog(
+            title = "Restore a backup?",
+            message = "Everything currently on this phone will be replaced by the backup. Tip: save a backup first if you're not sure.",
+            confirmLabel = "Choose file",
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onConfirm = {
+                dialog = SettingsDialog.NONE
+                // Some file managers label .json as octet-stream or text, so accept those too.
+                restoreLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+            },
+        )
+        SettingsDialog.ERASE -> ConfirmDialog(
+            title = "Erase all data?",
+            message = "Every task, entry, reminder and setting will be permanently deleted from this phone.",
+            confirmLabel = "Erase",
+            destructive = true,
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onConfirm = {
+                dialog = SettingsDialog.NONE
+                vm.eraseAll()
+            },
+        )
+        SettingsDialog.NONE -> Unit
+    }
+}
+
+private fun openNotificationSettings(context: android.content.Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+}
+
+@Composable
+private fun GroupTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(top = 6.dp, start = 4.dp).semantics { heading() },
+    )
+}
+
+@Composable
+private fun SettingsCard(padded: Boolean = true, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Tracker.colors.card)
+            .border(1.dp, Tracker.colors.line, shape)
+            .padding(if (padded) PaddingValues(16.dp) else PaddingValues(vertical = 4.dp)),
+    ) { content() }
+}
+
+@Composable
+private fun ThemeTile(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Tracker.colors.card2)
+            .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun SettingRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    enabled: Boolean = true,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    trailing: ImageVector? = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+    onClick: (() -> Unit)?,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = if (enabled) titleColor else Tracker.colors.faint)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (onClick != null && trailing != null) {
+            Icon(trailing, contentDescription = null, tint = Tracker.colors.faint, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onRowClick: (() -> Unit)? = null,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .then(
+                if (onRowClick != null && checked) {
+                    Modifier.clickable(onClick = onRowClick)
+                } else {
+                    Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                },
+            )
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val tint = MaterialTheme.colorScheme.primary
+        Box(
+            Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+private fun currencyLabel(code: String): String {
+    val c = Money.currencyOrDefault(code)
+    return "${c.currencyCode} · ${c.getDisplayName(Locale.getDefault())}"
+}
+
+/** Popular in India, the Gulf and globally first; then every other ISO currency. */
+private val POPULAR = listOf(
+    "AED", "INR", "USD", "EUR", "GBP", "SAR", "QAR", "OMR", "KWD", "BHD",
+    "SGD", "MYR", "AUD", "CAD", "JPY", "CNY", "LKR", "BDT", "PKR", "NPR", "PHP", "EGP", "ZAR", "NGN", "KES",
+)
+
+@Composable
+fun CurrencyDialog(current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val all = remember {
+        val available = Currency.getAvailableCurrencies().map { it.currencyCode }.toSet()
+        val popular = POPULAR.filter { it in available }
+        popular + (available - popular.toSet()).sorted()
+    }
+    val locale = Locale.getDefault()
+    val filtered = remember(query) {
+        val q = query.trim()
+        if (q.isEmpty()) all else all.filter { code ->
+            code.contains(q, ignoreCase = true) ||
+                Currency.getInstance(code).getDisplayName(locale).contains(q, ignoreCase = true)
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Currency") },
+        text = {
+            Column {
+                Text(
+                    "Changing currency only changes the symbol shown; amounts aren't converted.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 320.dp).selectableGroup()) {
+                    items(filtered, key = { it }) { code ->
+                        val c = Currency.getInstance(code)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(selected = code == current, role = Role.RadioButton) { onPick(code) }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = code == current, onClick = null)
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Text("$code  ${c.getSymbol(locale)}", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    c.getDisplayName(locale),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}

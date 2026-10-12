@@ -1,0 +1,136 @@
+package com.allenpeter.dailytracker.ui.tasks
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.allenpeter.dailytracker.data.SettingsRepository
+import com.allenpeter.dailytracker.data.TrackerRepository
+import com.allenpeter.dailytracker.data.db.TaskEntity
+import com.allenpeter.dailytracker.domain.BudgetStatus
+import com.allenpeter.dailytracker.domain.Motivation
+import com.allenpeter.dailytracker.domain.MotivationTier
+import java.time.LocalDate
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class TaskTab(val label: String) { TODAY("Today"), UPCOMING("Upcoming"), DONE("Done") }
+
+data class HomeUiState(
+    val loading: Boolean = true,
+    val today: LocalDate = LocalDate.now(),
+    val tab: TaskTab = TaskTab.TODAY,
+    val tasks: List<TaskEntity> = emptyList(),
+    val todayDone: Int = 0,
+    val todayTotal: Int = 0,
+    val overdue: Int = 0,
+    val message: String = "",
+    val currencyCode: String = "USD",
+    val spentToday: Long = 0,
+    val budget: BudgetStatus? = null,
+    val counts: Map<TaskTab, Int> = emptyMap(),
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TasksViewModel(
+    private val repository: TrackerRepository,
+    settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    private val tab = MutableStateFlow(TaskTab.TODAY)
+    private val today = MutableStateFlow(LocalDate.now())
+
+    // The encouragement line only changes when the tier changes, so it doesn't flicker.
+    private var lastTier: MotivationTier? = null
+    private var lastMessage = ""
+
+    private val money = today.flatMapLatest { d ->
+        val e = d.toEpochDay()
+        combine(
+            repository.spent(e..e),
+            repository.spent(d.withDayOfMonth(1).toEpochDay()..e),
+        ) { day, month -> day to month }
+    }
+
+    val state: StateFlow<HomeUiState> = combine(
+        repository.allTasks(),
+        tab,
+        today,
+        money,
+        settingsRepository.settings,
+    ) { all, t, day, (spentDay, spentMonth), settings ->
+        val e = day.toEpochDay()
+        fun inToday(task: TaskEntity): Boolean {
+            val d = task.epochDay
+            return d == e || (!task.done && (d == null || d < e))
+        }
+        val todayList = all.filter(::inToday)
+        val upcoming = all.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
+        val done = all.filter { it.done }.sortedByDescending { it.epochDay ?: Long.MIN_VALUE }
+        val dueToday = all.filter { it.epochDay == e }
+        val doneToday = dueToday.count { it.done }
+        val tier = Motivation.tier(doneToday, dueToday.size)
+        if (tier != lastTier) {
+            lastTier = tier
+            lastMessage = tier?.let { Motivation.message(it) } ?: ""
+        }
+        HomeUiState(
+            loading = false,
+            today = day,
+            tab = t,
+            tasks = when (t) {
+                TaskTab.TODAY -> todayList
+                TaskTab.UPCOMING -> upcoming
+                TaskTab.DONE -> done
+            },
+            todayDone = doneToday,
+            todayTotal = dueToday.size,
+            overdue = all.count { !it.done && it.epochDay != null && it.epochDay < e },
+            message = lastMessage,
+            currencyCode = settings.currencyCode,
+            spentToday = spentDay,
+            budget = BudgetStatus.of(settings.budgetCents, spentMonth, day),
+            counts = mapOf(
+                TaskTab.TODAY to todayList.count { !it.done },
+                TaskTab.UPCOMING to upcoming.size,
+                TaskTab.DONE to done.size,
+            ),
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    fun refreshDate() {
+        today.value = LocalDate.now()
+    }
+
+    fun setTab(t: TaskTab) {
+        tab.value = t
+    }
+
+    fun quickAdd(text: String) {
+        if (text.isBlank()) return
+        val day = if (tab.value == TaskTab.UPCOMING) LocalDate.now().plusDays(1) else LocalDate.now()
+        viewModelScope.launch { repository.addTask(text, day.toEpochDay()) }
+    }
+
+    /** [onMoved] gets the next date when a repeating task rolls forward. */
+    fun toggle(task: TaskEntity, onMoved: (LocalDate) -> Unit = {}) {
+        viewModelScope.launch { repository.toggleTask(task)?.let(onMoved) }
+    }
+
+    fun save(task: TaskEntity) {
+        if (task.text.isBlank()) return
+        viewModelScope.launch { if (task.id > 0) repository.updateTask(task) else repository.addTask(task) }
+    }
+
+    fun delete(task: TaskEntity) {
+        viewModelScope.launch { repository.deleteTask(task) }
+    }
+
+    fun restore(task: TaskEntity) {
+        viewModelScope.launch { repository.restoreTasks(listOf(task)) }
+    }
+}

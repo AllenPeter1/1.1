@@ -1,0 +1,134 @@
+package com.allenpeter.dailytracker.ui.daybook
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.allenpeter.dailytracker.data.SettingsRepository
+import com.allenpeter.dailytracker.data.TrackerRepository
+import com.allenpeter.dailytracker.data.db.TxEntity
+import com.allenpeter.dailytracker.domain.BudgetStatus
+import com.allenpeter.dailytracker.domain.Categories
+import com.allenpeter.dailytracker.domain.Category
+import com.allenpeter.dailytracker.domain.Dates
+import com.allenpeter.dailytracker.domain.Insights
+import com.allenpeter.dailytracker.domain.Period
+import com.allenpeter.dailytracker.domain.Totals
+import com.allenpeter.dailytracker.domain.TxType
+import java.time.LocalDate
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class CategoryBar(
+    val category: Category,
+    val totalCents: Long,
+    /** Share of all spending in the period (for the "34%" label). */
+    val share: Float,
+)
+
+data class TxDay(val day: LocalDate, val label: String, val netCents: Long, val items: List<TxEntity>)
+
+data class MonthInsight(val budget: BudgetStatus?, val compare: String?, val dailyAverageCents: Long, val spentCents: Long)
+
+data class DaybookUiState(
+    val loading: Boolean = true,
+    val currencyCode: String = "USD",
+    val period: Period = Period.THIS_MONTH,
+    val totals: Totals = Totals.ZERO,
+    val bars: List<CategoryBar> = emptyList(),
+    val days: List<TxDay> = emptyList(),
+    val count: Int = 0,
+    val insight: MonthInsight = MonthInsight(null, null, 0, 0),
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DaybookViewModel(
+    private val repository: TrackerRepository,
+    private val settingsRepository: SettingsRepository,
+) : ViewModel() {
+
+    private val today = MutableStateFlow(LocalDate.now())
+
+    private val periodItems = combine(settingsRepository.settings.map { it.period }.distinctUntilChanged(), today) { p, d -> p to d }
+        .flatMapLatest { (p, d) -> repository.txBetween(p.range(d)) }
+
+    private val month = combine(settingsRepository.settings.map { it.budgetCents }.distinctUntilChanged(), today) { b, d -> b to d }
+        .flatMapLatest { (budget, d) ->
+            val e = d.toEpochDay()
+            combine(
+                repository.spent(d.withDayOfMonth(1).toEpochDay()..e),
+                repository.spent(Insights.sameDaysLastMonth(d)),
+            ) { now, before ->
+                MonthInsight(
+                    budget = BudgetStatus.of(budget, now, d),
+                    compare = Insights.compareMessage(now, before),
+                    dailyAverageCents = Insights.dailyAverage(now, d),
+                    spentCents = now,
+                )
+            }
+        }
+
+    val state: StateFlow<DaybookUiState> = combine(
+        settingsRepository.settings,
+        periodItems,
+        month,
+        today,
+    ) { settings, items, insight, day ->
+        DaybookUiState(
+            loading = false,
+            currencyCode = settings.currencyCode,
+            period = settings.period,
+            totals = Totals.of(items, { TxType.fromName(it.type) }, { it.amountCents }),
+            bars = bars(items),
+            days = items.groupBy { it.epochDay }
+                .map { (epochDay, list) ->
+                    val d = LocalDate.ofEpochDay(epochDay)
+                    TxDay(
+                        day = d,
+                        label = Dates.relativeDayLabel(d, day),
+                        netCents = Totals.of(list, { TxType.fromName(it.type) }, { it.amountCents }).netCents,
+                        items = list,
+                    )
+                }
+                .sortedByDescending { it.day },
+            count = items.size,
+            insight = insight,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaybookUiState())
+
+    private fun bars(items: List<TxEntity>): List<CategoryBar> {
+        val byCat = items.filter { it.type == TxType.EXPENSE.name }.groupBy { it.category }
+            .mapValues { (_, list) -> list.sumOf { it.amountCents } }
+        if (byCat.isEmpty()) return emptyList()
+        val total = byCat.values.sum().toFloat()
+        return byCat.entries
+            .sortedByDescending { it.value }
+            .map { (name, cents) -> CategoryBar(Categories.find(TxType.EXPENSE, name), cents, cents / total) }
+    }
+
+    fun refreshDate() {
+        today.value = LocalDate.now()
+    }
+
+    fun setPeriod(period: Period) {
+        viewModelScope.launch { settingsRepository.setPeriod(period) }
+    }
+
+    fun setBudget(cents: Long) {
+        viewModelScope.launch { settingsRepository.setBudget(cents) }
+    }
+
+    fun delete(tx: TxEntity) {
+        viewModelScope.launch { repository.deleteTx(tx) }
+    }
+
+    fun restore(tx: TxEntity) {
+        viewModelScope.launch { repository.restoreTx(tx) }
+    }
+}

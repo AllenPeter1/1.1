@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#2F54EB</color>
+    <color name="brand_dark">#1D39C4</color>
+    <color name="launcher_background">#2F54EB</color>
+    <color name="window_light">#F4F6FA</color>
+    <color name="window_dark">#0B1020</color>
+
+    <!-- Home-screen widget -->
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_text">#101828</color>
+    <color name="widget_muted">#475467</color>
+    <color name="widget_button_bg">#E8EDFF</color>
+    <color name="widget_button_text">#1D39C4</color>
+</resources>

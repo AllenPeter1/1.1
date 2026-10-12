@@ -1,0 +1,192 @@
+package com.allenpeter.dailytracker.ui.tasks
+
+import android.text.format.DateFormat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.allenpeter.dailytracker.data.db.TaskEntity
+import com.allenpeter.dailytracker.domain.Dates
+import com.allenpeter.dailytracker.domain.ReminderTimes
+import com.allenpeter.dailytracker.domain.Repeat
+import com.allenpeter.dailytracker.ui.components.Chip
+import com.allenpeter.dailytracker.ui.theme.Tracker
+import java.time.LocalDate
+
+/** Round tick box: an empty ring that fills with the accent colour and a check when done. */
+@Composable
+fun RoundCheck(checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+    val haptic = LocalHapticFeedback.current
+    val fill by animateColorAsState(if (checked) MaterialTheme.colorScheme.primary else Color.Transparent, tween(180), label = "check")
+    Box(
+        modifier
+            .size(44.dp)
+            .toggleable(value = checked, role = Role.Checkbox) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                onToggle()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(fill)
+                .then(if (checked) Modifier else Modifier.border(2.dp, Tracker.colors.faint, CircleShape)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+/**
+ * One task as a card: tick box, text, and small chips for due date (red when overdue),
+ * reminder time, repeat and importance. Tap to edit, swipe left to delete.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TaskRow(
+    task: TaskEntity,
+    today: LocalDate,
+    onToggle: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDate: Boolean = true,
+) {
+    val colors = Tracker.colors
+    val context = LocalContext.current
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onDelete()
+                true
+            } else {
+                false
+            }
+        },
+        positionalThreshold = { distance -> distance * 0.4f },
+    )
+    val shape = RoundedCornerShape(18.dp)
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier.semantics {
+            customActions = listOf(CustomAccessibilityAction("Delete") { onDelete(); true })
+        },
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(colors.expenseSoft)
+                    .padding(horizontal = 24.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = colors.expense)
+            }
+        },
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(colors.card)
+                .border(1.dp, colors.line, shape)
+                .clickable(onClickLabel = "Edit task", onClick = onEdit)
+                .padding(start = 4.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RoundCheck(checked = task.done, onToggle = onToggle)
+            Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+                Text(
+                    task.text,
+                    style = MaterialTheme.typography.bodyLarge.copy(
+                        textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                    color = if (task.done) colors.faint else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val day = task.epochDay?.let(LocalDate::ofEpochDay)
+                val repeat = Repeat.fromName(task.repeatRule)
+                val remind = task.remindAt
+                val hasMeta = (showDate && day != null) || remind != null || repeat != Repeat.NONE
+                if (hasMeta && !task.done) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (showDate && day != null) {
+                            val overdue = day.isBefore(today)
+                            when {
+                                overdue -> Chip("Overdue · " + Dates.shortBadge(day, today), colors.expense, colors.expenseSoft)
+                                day == today -> Chip("Today", MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer)
+                                else -> Chip(Dates.shortBadge(day, today), MaterialTheme.colorScheme.onSurfaceVariant, colors.card2)
+                            }
+                        }
+                        if (remind != null) {
+                            val time = ReminderTimes.fromMillis(remind).toLocalTime()
+                            Chip(
+                                ReminderTimes.timeLabel(time, DateFormat.is24HourFormat(context)),
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                                colors.card2,
+                                icon = Icons.Rounded.NotificationsActive,
+                            )
+                        }
+                        if (repeat != Repeat.NONE) {
+                            Chip(repeat.adjective, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Repeat)
+                        }
+                    }
+                }
+            }
+            if (task.important && !task.done) {
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.Rounded.Star, contentDescription = "Important", tint = colors.warning, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Calendar page with a check mark. 108dp canvas; artwork stays inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- page -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,35 H70 A6,6 0 0 1 76,41 V73 A6,6 0 0 1 70,79 H38 A6,6 0 0 1 32,73 V41 A6,6 0 0 1 38,35 Z" />
+    <!-- header band -->
+    <path
+        android:fillColor="#C7D2FF"
+        android:pathData="M38,35 H70 A6,6 0 0 1 76,41 V47 H32 V41 A6,6 0 0 1 38,35 Z" />
+    <!-- binder rings -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M42,29 A2,2 0 0 1 46,29 V37 A2,2 0 0 1 42,37 Z M62,29 A2,2 0 0 1 66,29 V37 A2,2 0 0 1 62,37 Z" />
+    <!-- check mark -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#2F54EB"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,62 L50.5,69.5 L65,55" />
+</vector>

@@ -1,0 +1,322 @@
+package com.allenpeter.dailytracker.ui.tasks
+
+import android.Manifest
+import android.os.Build
+import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.dp
+import com.allenpeter.dailytracker.data.db.TaskEntity
+import com.allenpeter.dailytracker.domain.Dates
+import com.allenpeter.dailytracker.domain.ReminderTimes
+import com.allenpeter.dailytracker.domain.Repeat
+import com.allenpeter.dailytracker.reminders.Notifications
+import com.allenpeter.dailytracker.ui.components.ChoiceDialog
+import com.allenpeter.dailytracker.ui.components.DatePickerSheet
+import com.allenpeter.dailytracker.ui.components.PrimaryButton
+import com.allenpeter.dailytracker.ui.components.TimePickerSheet
+import com.allenpeter.dailytracker.ui.theme.Tracker
+import java.time.LocalDate
+import java.time.LocalTime
+
+const val MAX_TASK_LENGTH = 200
+
+/**
+ * Bottom sheet to create or edit a task: text, when it's due (Today / Tomorrow / a date / none),
+ * a reminder time, how it repeats, and whether it's important.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun TaskSheet(
+    initial: TaskEntity?,
+    defaultDay: LocalDate?,
+    onDismiss: () -> Unit,
+    onSave: (TaskEntity) -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val today = remember { LocalDate.now() }
+    val key = initial?.id ?: -1L
+    var text by rememberSaveable(key) { mutableStateOf(initial?.text ?: "") }
+    var epochDay by rememberSaveable(key) {
+        mutableStateOf(if (initial != null) initial.epochDay else (defaultDay ?: today).toEpochDay())
+    }
+    var remindMinutes by rememberSaveable(key) {
+        mutableStateOf(initial?.remindAt?.let { ReminderTimes.fromMillis(it).toLocalTime() }?.let { it.hour * 60 + it.minute })
+    }
+    var repeat by rememberSaveable(key) { mutableStateOf(Repeat.fromName(initial?.repeatRule)) }
+    var important by rememberSaveable(key) { mutableStateOf(initial?.important ?: false) }
+    var picker by rememberSaveable { mutableStateOf(SheetPicker.NONE) }
+    var notificationsBlocked by remember { mutableStateOf(false) }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val focus = remember { FocusRequester() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsBlocked = !granted
+        picker = SheetPicker.TIME
+    }
+    LaunchedEffect(Unit) { if (initial == null) runCatching { focus.requestFocus() } }
+
+    fun askForReminder() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !Notifications.canPost(context)) {
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notificationsBlocked = !Notifications.canPost(context)
+            picker = SheetPicker.TIME
+        }
+    }
+
+    fun save() {
+        if (text.isBlank()) return
+        val minutes = remindMinutes
+        val day = epochDay ?: if (minutes != null) today.toEpochDay() else null
+        val remindAt = if (minutes != null && day != null) {
+            ReminderTimes.toMillis(LocalDate.ofEpochDay(day).atTime(minutes / 60, minutes % 60))
+        } else {
+            null
+        }
+        val base = initial ?: TaskEntity(text = "", epochDay = null)
+        onSave(
+            base.copy(
+                text = text.trim(),
+                epochDay = day,
+                remindAt = remindAt,
+                repeatRule = repeat.name,
+                important = important,
+            ),
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Tracker.colors.card,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .navigationBarsPadding()
+                .imePadding(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (initial == null) "New task" else "Edit task",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onDelete != null) {
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete task", tint = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(MAX_TASK_LENGTH) },
+                label = { Text("What needs doing?") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { save() }),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            )
+
+            Text("When", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val t = today.toEpochDay()
+                OptionChip("Today", epochDay == t) { epochDay = t }
+                OptionChip("Tomorrow", epochDay == t + 1) { epochDay = t + 1 }
+                val custom = epochDay != null && epochDay != t && epochDay != t + 1
+                OptionChip(
+                    if (custom) Dates.shortBadge(LocalDate.ofEpochDay(epochDay!!), today) else "Pick a date",
+                    custom,
+                    icon = Icons.Rounded.CalendarMonth,
+                ) { picker = SheetPicker.DATE }
+                OptionChip("No date", epochDay == null && remindMinutes == null) {
+                    epochDay = null
+                    remindMinutes = null
+                }
+            }
+
+            Text("Extras", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val minutes = remindMinutes
+                if (minutes == null) {
+                    OptionChip("Reminder", false, icon = Icons.Rounded.NotificationsNone) { askForReminder() }
+                } else {
+                    val label = ReminderTimes.timeLabel(LocalTime.of(minutes / 60, minutes % 60), DateFormat.is24HourFormat(context))
+                    OptionChip(label, true, icon = Icons.Rounded.NotificationsActive, onClear = { remindMinutes = null }) {
+                        askForReminder()
+                    }
+                }
+                OptionChip(
+                    if (repeat == Repeat.NONE) "Repeat" else repeat.label,
+                    repeat != Repeat.NONE,
+                    icon = Icons.Rounded.Repeat,
+                ) { picker = SheetPicker.REPEAT }
+                OptionChip(
+                    "Important",
+                    important,
+                    icon = if (important) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                ) { important = !important }
+            }
+            if (remindMinutes != null && notificationsBlocked) {
+                Text(
+                    "Notifications are off for Daily Tracker, so this reminder can't ring. Turn them on in your phone's settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (repeat != Repeat.NONE) {
+                Text(
+                    "When you tick it off, it moves to the next date instead of disappearing.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            PrimaryButton(
+                text = if (initial == null) "Add task" else "Save changes",
+                onClick = { save() },
+                enabled = text.isNotBlank(),
+            )
+            Spacer(Modifier.height(8.dp))
+        }
+    }
+
+    when (picker) {
+        SheetPicker.DATE -> DatePickerSheet(
+            initial = epochDay?.let(LocalDate::ofEpochDay) ?: today,
+            allowFuture = true,
+            onDismiss = { picker = SheetPicker.NONE },
+            onPicked = {
+                epochDay = it.toEpochDay()
+                picker = SheetPicker.NONE
+            },
+        )
+        SheetPicker.TIME -> TimePickerSheet(
+            initial = remindMinutes?.let { LocalTime.of(it / 60, it % 60) } ?: LocalTime.of(9, 0),
+            onDismiss = { picker = SheetPicker.NONE },
+            onPicked = {
+                remindMinutes = it.hour * 60 + it.minute
+                if (epochDay == null) epochDay = today.toEpochDay()
+                picker = SheetPicker.NONE
+            },
+            extraAction = if (remindMinutes != null) {
+                {
+                    TextButton(onClick = {
+                        remindMinutes = null
+                        picker = SheetPicker.NONE
+                    }) { Text("Remove") }
+                }
+            } else {
+                null
+            },
+        )
+        SheetPicker.REPEAT -> ChoiceDialog(
+            title = "Repeat",
+            options = Repeat.entries.toList(),
+            selected = repeat,
+            label = { it.label },
+            onDismiss = { picker = SheetPicker.NONE },
+            onPick = {
+                repeat = it
+                if (it != Repeat.NONE && epochDay == null) epochDay = today.toEpochDay()
+                picker = SheetPicker.NONE
+            },
+        )
+        SheetPicker.NONE -> Unit
+    }
+}
+
+private enum class SheetPicker { NONE, DATE, TIME, REPEAT }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun OptionChip(
+    label: String,
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClear: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        leadingIcon = if (icon != null) {
+            { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) }
+        } else {
+            null
+        },
+        trailingIcon = if (onClear != null) {
+            {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = "Remove",
+                    modifier = Modifier.size(18.dp).clickable(onClick = onClear),
+                )
+            }
+        } else {
+            null
+        },
+        shape = RoundedCornerShape(12.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+        ),
+    )
+}

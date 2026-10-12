@@ -1,0 +1,193 @@
+package com.allenpeter.dailytracker.data.db
+
+import android.content.Context
+import androidx.room.ColumnInfo
+import androidx.room.Dao
+import androidx.room.Database
+import androidx.room.Delete
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.PrimaryKey
+import androidx.room.Query
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.Update
+import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.flow.Flow
+
+@Entity(tableName = "tasks", indices = [Index("epochDay")])
+data class TaskEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val text: String,
+    /** LocalDate.toEpochDay() of the due day; null = no date. */
+    val epochDay: Long?,
+    val done: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Epoch millis of the reminder notification; null = no reminder. (Added in DB version 2.) */
+    val remindAt: Long? = null,
+    /** Repeat.name. A repeating task rolls forward to its next date when ticked off. */
+    @ColumnInfo(defaultValue = "NONE") val repeatRule: String = "NONE",
+    /** Starred tasks are listed first and get a flag. */
+    @ColumnInfo(defaultValue = "0") val important: Boolean = false,
+)
+
+@Entity(tableName = "transactions", indices = [Index("epochDay")])
+data class TxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** TxType.name — INCOME or EXPENSE. */
+    val type: String,
+    /** Hundredths of the currency unit, always 2 implied decimals. */
+    val amountCents: Long,
+    /** Category.name from domain/Daybook.kt. */
+    val category: String,
+    val epochDay: Long,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    /** Payment.name (Cash, Card …). UNSET for entries made before version 2. */
+    @ColumnInfo(defaultValue = "UNSET") val payment: String = "UNSET",
+    /** Repeat.name. A repeating entry (rent, salary) is copied automatically on each due day. */
+    @ColumnInfo(defaultValue = "NONE") val repeatRule: String = "NONE",
+    /** Epoch day the next automatic copy is due; null when not repeating. */
+    val repeatNext: Long? = null,
+)
+
+@Dao
+interface TaskDao {
+    /** Open tasks first (important, then by due date, undated last), then completed ones. */
+    @Query(
+        """
+        SELECT * FROM tasks
+        ORDER BY done, important DESC, CASE WHEN epochDay IS NULL THEN 1 ELSE 0 END, epochDay, createdAt
+        """
+    )
+    fun observeAll(): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks WHERE epochDay BETWEEN :fromDay AND :toDay ORDER BY done, important DESC, createdAt")
+    fun observeBetween(fromDay: Long, toDay: Long): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks WHERE text LIKE '%' || :q || '%' ORDER BY done, epochDay DESC LIMIT 100")
+    fun search(q: String): Flow<List<TaskEntity>>
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun getById(id: Long): TaskEntity?
+
+    @Query("SELECT * FROM tasks WHERE done = 0 AND remindAt IS NOT NULL AND remindAt > :afterMillis")
+    suspend fun pendingReminders(afterMillis: Long): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE remindAt IS NOT NULL")
+    suspend fun withReminders(): List<TaskEntity>
+
+    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay = :day")
+    suspend fun countOn(day: Long): Int
+
+    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay = :day AND done = 1")
+    suspend fun countDoneOn(day: Long): Int
+
+    @Query("SELECT * FROM tasks ORDER BY createdAt")
+    suspend fun getAll(): List<TaskEntity>
+
+    @Insert
+    suspend fun insert(task: TaskEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(tasks: List<TaskEntity>)
+
+    @Update
+    suspend fun update(task: TaskEntity)
+
+    @Delete
+    suspend fun delete(task: TaskEntity)
+
+    @Query("DELETE FROM tasks")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface TxDao {
+    @Query("SELECT * FROM transactions WHERE epochDay BETWEEN :fromDay AND :toDay ORDER BY epochDay DESC, createdAt DESC")
+    fun observeBetween(fromDay: Long, toDay: Long): Flow<List<TxEntity>>
+
+    /** Total expenses in a day range (used for budget, insights and Home). */
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay")
+    fun observeSpent(fromDay: Long, toDay: Long): Flow<Long>
+
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay")
+    suspend fun spent(fromDay: Long, toDay: Long): Long
+
+    /** All-time balance: income minus expenses. */
+    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions")
+    fun observeBalance(): Flow<Long>
+
+    @Query(
+        """
+        SELECT * FROM transactions
+        WHERE note LIKE '%' || :q || '%' OR category LIKE '%' || :q || '%'
+        ORDER BY epochDay DESC, createdAt DESC LIMIT 100
+        """
+    )
+    fun search(q: String): Flow<List<TxEntity>>
+
+    @Query("SELECT * FROM transactions WHERE id = :id")
+    suspend fun getById(id: Long): TxEntity?
+
+    @Query("SELECT category FROM transactions WHERE type = :type ORDER BY createdAt DESC LIMIT 1")
+    suspend fun lastCategory(type: String): String?
+
+    @Query("SELECT payment FROM transactions WHERE payment != 'UNSET' ORDER BY createdAt DESC LIMIT 1")
+    suspend fun lastPayment(): String?
+
+    /** Repeating entries whose next copy is due on or before [day]. */
+    @Query("SELECT * FROM transactions WHERE repeatRule != 'NONE' AND repeatNext IS NOT NULL AND repeatNext <= :day")
+    suspend fun dueRepeats(day: Long): List<TxEntity>
+
+    @Query("SELECT * FROM transactions ORDER BY epochDay, createdAt")
+    suspend fun getAll(): List<TxEntity>
+
+    @Insert
+    suspend fun insert(tx: TxEntity): Long
+
+    @Upsert
+    suspend fun upsert(tx: TxEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(items: List<TxEntity>)
+
+    @Update
+    suspend fun update(tx: TxEntity)
+
+    @Delete
+    suspend fun delete(tx: TxEntity)
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAll()
+}
+
+/** Version 1 → 2: reminders, repeat rules and "important" on tasks; payment method and repeats on entries. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN remindAt INTEGER")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN repeatRule TEXT NOT NULL DEFAULT 'NONE'")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN important INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN payment TEXT NOT NULL DEFAULT 'UNSET'")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN repeatRule TEXT NOT NULL DEFAULT 'NONE'")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN repeatNext INTEGER")
+    }
+}
+
+@Database(entities = [TaskEntity::class, TxEntity::class], version = 2, exportSchema = true)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun taskDao(): TaskDao
+    abstract fun txDao(): TxDao
+
+    companion object {
+        fun build(context: Context): AppDatabase =
+            Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "daily_tracker.db")
+                // Never use destructive migration: it would wipe people's data. Add a Migration for each new version.
+                .addMigrations(MIGRATION_1_2)
+                .build()
+    }
+}

@@ -1,0 +1,294 @@
+package com.allenpeter.dailytracker.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import androidx.room.withTransaction
+import com.allenpeter.dailytracker.data.db.AppDatabase
+import com.allenpeter.dailytracker.data.db.TaskEntity
+import com.allenpeter.dailytracker.data.db.TxEntity
+import com.allenpeter.dailytracker.domain.Period
+import com.allenpeter.dailytracker.domain.ReminderTimes
+import com.allenpeter.dailytracker.domain.Repeat
+import java.io.IOException
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.Currency
+import java.util.Locale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+enum class ThemeMode(val label: String) { SYSTEM("Auto"), LIGHT("Light"), DARK("Dark") }
+
+/** Accent colour choices; the actual colours live in ui/theme/Theme.kt. Stored by name. */
+enum class Accent(val label: String) { BLUE("Blue"), GREEN("Green"), ORANGE("Orange"), ROSE("Rose"), VIOLET("Violet") }
+
+data class AppSettings(
+    val currencyCode: String,
+    val themeMode: ThemeMode,
+    val period: Period,
+    val accent: Accent = Accent.BLUE,
+    /** Monthly spending limit in cents; 0 = no budget. */
+    val budgetCents: Long = 0,
+    /** Evening "did you log today's spending?" nudge. */
+    val dailyCheckIn: Boolean = false,
+    /** Minutes after midnight for the daily check-in (21:00 by default). */
+    val checkInMinutes: Int = 21 * 60,
+    /** Ask for fingerprint / screen lock when opening the app. */
+    val appLock: Boolean = false,
+    /** First-run welcome finished. */
+    val onboarded: Boolean = false,
+) {
+    val checkInTime: LocalTime get() = LocalTime.of(checkInMinutes / 60, checkInMinutes % 60)
+}
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val currency = stringPreferencesKey("currency_code")
+        val theme = stringPreferencesKey("theme_mode")
+        val period = stringPreferencesKey("daybook_period")
+        val accent = stringPreferencesKey("accent")
+        val budget = longPreferencesKey("budget_cents")
+        val checkIn = booleanPreferencesKey("daily_check_in")
+        val checkInMinutes = intPreferencesKey("check_in_minutes")
+        val appLock = booleanPreferencesKey("app_lock")
+        val onboarded = booleanPreferencesKey("onboarded")
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data
+        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
+        .map { p ->
+            AppSettings(
+                currencyCode = p[Keys.currency] ?: defaultCurrencyCode(),
+                themeMode = p[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+                period = Period.fromName(p[Keys.period]),
+                accent = p[Keys.accent]?.let { runCatching { Accent.valueOf(it) }.getOrNull() } ?: Accent.BLUE,
+                budgetCents = p[Keys.budget] ?: 0L,
+                dailyCheckIn = p[Keys.checkIn] ?: false,
+                checkInMinutes = p[Keys.checkInMinutes] ?: (21 * 60),
+                appLock = p[Keys.appLock] ?: false,
+                // People upgrading from 1.0 already have a currency saved: don't show them the welcome.
+                onboarded = p[Keys.onboarded] ?: (p[Keys.currency] != null),
+            )
+        }
+
+    suspend fun current(): AppSettings = settings.first()
+
+    suspend fun setCurrency(code: String) = context.dataStore.edit { it[Keys.currency] = code }
+    suspend fun setThemeMode(mode: ThemeMode) = context.dataStore.edit { it[Keys.theme] = mode.name }
+    suspend fun setPeriod(period: Period) = context.dataStore.edit { it[Keys.period] = period.name }
+    suspend fun setAccent(accent: Accent) = context.dataStore.edit { it[Keys.accent] = accent.name }
+    suspend fun setBudget(cents: Long) = context.dataStore.edit { it[Keys.budget] = cents.coerceAtLeast(0) }
+    suspend fun setDailyCheckIn(on: Boolean) = context.dataStore.edit { it[Keys.checkIn] = on }
+    suspend fun setCheckInMinutes(minutes: Int) = context.dataStore.edit { it[Keys.checkInMinutes] = minutes.coerceIn(0, 24 * 60 - 1) }
+    suspend fun setAppLock(on: Boolean) = context.dataStore.edit { it[Keys.appLock] = on }
+
+    suspend fun finishOnboarding(currencyCode: String, budgetCents: Long) = context.dataStore.edit {
+        it[Keys.currency] = currencyCode
+        it[Keys.budget] = budgetCents.coerceAtLeast(0)
+        it[Keys.onboarded] = true
+    }
+
+    suspend fun restore(settings: AppSettings) {
+        context.dataStore.edit {
+            it[Keys.currency] = settings.currencyCode
+            it[Keys.theme] = settings.themeMode.name
+            it[Keys.period] = settings.period.name
+            it[Keys.accent] = settings.accent.name
+            it[Keys.budget] = settings.budgetCents
+            it[Keys.checkIn] = settings.dailyCheckIn
+            it[Keys.checkInMinutes] = settings.checkInMinutes
+            it[Keys.onboarded] = true
+            // App lock is deliberately not restored: it depends on this phone's screen lock.
+        }
+    }
+
+    suspend fun clear() {
+        context.dataStore.edit { it.clear() }
+    }
+
+    companion object {
+        /** Currency of the phone's region (AED in the UAE, INR in India …), USD as a fallback. */
+        fun defaultCurrencyCode(): String =
+            runCatching { Currency.getInstance(Locale.getDefault()).currencyCode }.getOrNull() ?: "USD"
+    }
+}
+
+/** Notification side effects the repository triggers; implemented in reminders/ReminderScheduler.kt. */
+interface ReminderSink {
+    fun schedule(task: TaskEntity)
+    fun cancel(taskId: Long)
+}
+
+/** Single entry point the UI uses for tasks and Daybook entries. */
+class TrackerRepository(private val db: AppDatabase, private val reminders: ReminderSink) {
+
+    private val tasks = db.taskDao()
+    private val txs = db.txDao()
+
+    // ---- Tasks ----
+    fun allTasks(): Flow<List<TaskEntity>> = tasks.observeAll()
+    fun tasksBetween(range: LongRange): Flow<List<TaskEntity>> = tasks.observeBetween(range.first, range.last)
+    suspend fun getTask(id: Long): TaskEntity? = tasks.getById(id)
+
+    suspend fun addTask(task: TaskEntity): Long {
+        val id = tasks.insert(task.copy(id = 0, text = task.text.trim()))
+        reminders.schedule(task.copy(id = id))
+        return id
+    }
+
+    suspend fun addTask(text: String, epochDay: Long?): Long = addTask(TaskEntity(text = text, epochDay = epochDay))
+
+    suspend fun updateTask(task: TaskEntity) {
+        val clean = task.copy(text = task.text.trim())
+        tasks.update(clean)
+        reminders.schedule(clean)
+    }
+
+    suspend fun deleteTask(task: TaskEntity) {
+        tasks.delete(task)
+        reminders.cancel(task.id)
+    }
+
+    suspend fun restoreTasks(items: List<TaskEntity>) {
+        tasks.insertAll(items)
+        items.forEach(reminders::schedule)
+    }
+
+    /**
+     * Ticks a task on or off. A repeating task doesn't stay done: it moves to its next date
+     * (reminder included), and the returned date says where it went.
+     */
+    suspend fun toggleTask(task: TaskEntity, today: LocalDate = LocalDate.now()): LocalDate? {
+        val repeat = Repeat.fromName(task.repeatRule)
+        if (!task.done && repeat != Repeat.NONE) {
+            val start = task.epochDay?.let(LocalDate::ofEpochDay) ?: today
+            val after = if (start.isAfter(today)) start else today
+            val next = repeat.nextAfter(start, after) ?: return null
+            updateTask(
+                task.copy(
+                    epochDay = next.toEpochDay(),
+                    remindAt = task.remindAt?.let { ReminderTimes.shiftToDay(it, next) },
+                ),
+            )
+            return next
+        }
+        updateTask(task.copy(done = !task.done))
+        return null
+    }
+
+    suspend fun clearReminder(taskId: Long) {
+        val t = tasks.getById(taskId) ?: return
+        tasks.update(t.copy(remindAt = null))
+    }
+
+    /** Re-arms every future reminder (after a reboot, a restore, or a time-zone change). */
+    suspend fun rescheduleAll(now: Long = System.currentTimeMillis()) {
+        tasks.pendingReminders(now).forEach(reminders::schedule)
+    }
+
+    // ---- Daybook ----
+    fun txBetween(range: LongRange): Flow<List<TxEntity>> = txs.observeBetween(range.first, range.last)
+    fun balance(): Flow<Long> = txs.observeBalance()
+    fun spent(range: LongRange): Flow<Long> = txs.observeSpent(range.first, range.last)
+
+    suspend fun getTx(id: Long): TxEntity? = txs.getById(id)
+    suspend fun lastCategory(type: String): String? = txs.lastCategory(type)
+    suspend fun lastPayment(): String? = txs.lastPayment()
+    suspend fun deleteTx(tx: TxEntity) = txs.delete(tx)
+    suspend fun restoreTx(tx: TxEntity) = txs.insertAll(listOf(tx))
+
+    suspend fun saveTx(tx: TxEntity, today: LocalDate = LocalDate.now()) {
+        val repeat = Repeat.fromName(tx.repeatRule)
+        val start = LocalDate.ofEpochDay(tx.epochDay)
+        val withNext = if (repeat == Repeat.NONE) {
+            tx.copy(repeatNext = null)
+        } else {
+            // Keep the schedule if only the note/amount changed; otherwise start from the entry's date.
+            val old = if (tx.id > 0) txs.getById(tx.id) else null
+            val keep = old != null && old.repeatRule == tx.repeatRule && old.epochDay == tx.epochDay && old.repeatNext != null
+            tx.copy(repeatNext = if (keep) old!!.repeatNext else repeat.nextAfter(start, start)?.toEpochDay())
+        }
+        txs.upsert(withNext)
+        materializeRepeats(today)
+    }
+
+    /**
+     * Adds the automatic copies of repeating entries (rent on the 1st, salary on the 28th …)
+     * that have come due. Safe to call often: each copy is made exactly once.
+     * Returns how many entries were added.
+     */
+    suspend fun materializeRepeats(today: LocalDate = LocalDate.now()): Int = db.withTransaction {
+        var added = 0
+        txs.dueRepeats(today.toEpochDay()).forEach { template ->
+            val repeat = Repeat.fromName(template.repeatRule)
+            val start = LocalDate.ofEpochDay(template.epochDay)
+            var next: LocalDate? = template.repeatNext?.let(LocalDate::ofEpochDay)
+            var guard = 0
+            while (next != null && !next.isAfter(today) && guard < 400) {
+                txs.insert(
+                    template.copy(
+                        id = 0,
+                        epochDay = next.toEpochDay(),
+                        createdAt = System.currentTimeMillis(),
+                        repeatRule = Repeat.NONE.name,
+                        repeatNext = null,
+                    ),
+                )
+                added++
+                guard++
+                next = repeat.nextAfter(start, next)
+            }
+            txs.update(template.copy(repeatNext = next?.toEpochDay()))
+        }
+        added
+    }
+
+    // ---- Search ----
+    fun searchTasks(q: String): Flow<List<TaskEntity>> = tasks.search(q)
+    fun searchTx(q: String): Flow<List<TxEntity>> = txs.search(q)
+
+    // ---- Widget ----
+    suspend fun todaySnapshot(today: LocalDate = LocalDate.now()): TodaySnapshot {
+        val d = today.toEpochDay()
+        return TodaySnapshot(tasks.countDoneOn(d), tasks.countOn(d), txs.spent(d, d))
+    }
+
+    // ---- Bulk (backup, restore, erase) ----
+    suspend fun allTasksOnce(): List<TaskEntity> = tasks.getAll()
+    suspend fun allTxOnce(): List<TxEntity> = txs.getAll()
+
+    suspend fun replaceAll(newTasks: List<TaskEntity>, newTx: List<TxEntity>) {
+        tasks.withReminders().forEach { reminders.cancel(it.id) }
+        db.withTransaction {
+            tasks.deleteAll()
+            txs.deleteAll()
+            tasks.insertAll(newTasks)
+            txs.insertAll(newTx)
+        }
+        rescheduleAll()
+        materializeRepeats()
+    }
+
+    suspend fun eraseAll() {
+        tasks.withReminders().forEach { reminders.cancel(it.id) }
+        db.withTransaction {
+            tasks.deleteAll()
+            txs.deleteAll()
+        }
+    }
+}
+
+data class TodaySnapshot(val tasksDone: Int, val tasksTotal: Int, val spentCents: Long)
