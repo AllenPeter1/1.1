@@ -9,6 +9,8 @@
     <string name="widget_description">Today\'s tasks and spending, with quick add buttons</string>
     <string name="widget_title">Today</string>
     <string name="widget_loading">Loading…</string>
+    <string name="widget_empty">Nothing to do today. Tap + Task to add one.</string>
+    <string name="widget_mark_done">Mark done</string>
     <string name="widget_add_task">+ Task</string>
     <string name="widget_add_money">+ Money</string>
 </resources>

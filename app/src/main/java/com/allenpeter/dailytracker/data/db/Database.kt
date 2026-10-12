@@ -81,11 +81,15 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE remindAt IS NOT NULL")
     suspend fun withReminders(): List<TaskEntity>
 
-    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay = :day")
-    suspend fun countOn(day: Long): Int
-
-    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay = :day AND done = 1")
-    suspend fun countDoneOn(day: Long): Int
+    /** Same list as Home's "Today" tab: due today (done or not), plus open overdue and undated tasks. */
+    @Query(
+        """
+        SELECT * FROM tasks
+        WHERE epochDay = :day OR (done = 0 AND (epochDay IS NULL OR epochDay < :day))
+        ORDER BY done, important DESC, CASE WHEN epochDay IS NULL THEN 1 ELSE 0 END, epochDay, createdAt
+        """
+    )
+    suspend fun todayList(day: Long): List<TaskEntity>
 
     @Query("SELECT * FROM tasks ORDER BY createdAt")
     suspend fun getAll(): List<TaskEntity>

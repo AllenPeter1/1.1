@@ -3,6 +3,8 @@
     <color name="widget_bg">#151B2E</color>
     <color name="widget_text">#F2F4F7</color>
     <color name="widget_muted">#C0C6D4</color>
+    <color name="widget_row_bg">#1D2438</color>
+    <color name="widget_overdue">#FF8A80</color>
     <color name="widget_button_bg">#232C52</color>
     <color name="widget_button_text">#C7D2FF</color>
 </resources>

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.allenpeter.dailytracker.DailyTrackerApp
 import com.allenpeter.dailytracker.domain.Money
+import com.allenpeter.dailytracker.widget.TodayWidget
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ class ReminderReceiver : BroadcastReceiver() {
                         Notifications.cancelTask(context, taskId)
                         val task = c.repository.getTask(taskId)
                         if (task != null && !task.done) c.repository.toggleTask(task)
+                        TodayWidget.refresh(context) // ticked from the widget or a notification
                     }
                     ACTION_SNOOZE -> {
                         Notifications.cancelTask(context, taskId)

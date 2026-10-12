@@ -263,7 +263,13 @@ class TrackerRepository(private val db: AppDatabase, private val reminders: Remi
     // ---- Widget ----
     suspend fun todaySnapshot(today: LocalDate = LocalDate.now()): TodaySnapshot {
         val d = today.toEpochDay()
-        return TodaySnapshot(tasks.countDoneOn(d), tasks.countOn(d), txs.spent(d, d))
+        val list = tasks.todayList(d)
+        return TodaySnapshot(
+            tasksDone = list.count { it.done },
+            tasksTotal = list.size,
+            spentCents = txs.spent(d, d),
+            openTasks = list.filter { !it.done },
+        )
     }
 
     // ---- Bulk (backup, restore, erase) ----
@@ -291,4 +297,10 @@ class TrackerRepository(private val db: AppDatabase, private val reminders: Remi
     }
 }
 
-data class TodaySnapshot(val tasksDone: Int, val tasksTotal: Int, val spentCents: Long)
+data class TodaySnapshot(
+    val tasksDone: Int,
+    val tasksTotal: Int,
+    val spentCents: Long,
+    /** Today's tasks still to do (overdue and undated included), important first. */
+    val openTasks: List<TaskEntity> = emptyList(),
+)
