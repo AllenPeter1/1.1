@@ -30,14 +30,15 @@ class Speaker(private val context: Context) {
     private var serviceUsed = false
 
     /** The built-in voice runs in its own process (VoiceService), so a failure there can't close the app. */
-    private fun send(action: String, text: String? = null, voice: String? = null, rate: Float = 1f) {
+    private fun send(action: String, text: String? = null, voice: String? = null, rate: Float = 1f, request: Long = 0L) {
         runCatching {
             context.startService(
                 android.content.Intent(context, VoiceService::class.java)
                     .setAction(action)
                     .putExtra(VoiceService.EXTRA_TEXT, text)
                     .putExtra(VoiceService.EXTRA_VOICE, voice)
-                    .putExtra(VoiceService.EXTRA_RATE, rate),
+                    .putExtra(VoiceService.EXTRA_RATE, rate)
+                    .putExtra(VoiceService.EXTRA_REQUEST, request),
             )
             serviceUsed = true
         }
@@ -85,18 +86,38 @@ class Speaker(private val context: Context) {
         val clean = Spoken.clean(text)
         if (BuiltInVoice.isBuiltIn(voiceName) && builtInReady()) {
             main.post { runCatching { tts?.stop() } }
-            send(VoiceService.ACTION_SPEAK, clean, voiceName, rate)
+            val request = System.currentTimeMillis()
+            send(VoiceService.ACTION_SPEAK, clean, voiceName, rate, request)
+            // Safety net: if the built-in voice hasn't started within a few seconds, use the phone's voice.
+            watchdog?.let { main.removeCallbacks(it) }
+            val check = Runnable {
+                watchdog = null
+                val st = VoiceGuard.status(context)
+                val started = st != null && st.first == request && st.second in setOf("playing", "done", "failed")
+                if (!started) {
+                    send(VoiceService.ACTION_STOP)
+                    VoiceGuard.silent(context)
+                    speakWithPhone(clean, null, rate)
+                }
+            }
+            watchdog = check
+            main.postDelayed(check, WATCHDOG_MS)
             return
         }
         if (serviceUsed) send(VoiceService.ACTION_STOP)
-        val phoneVoice = voiceName?.takeIf { !BuiltInVoice.isBuiltIn(it) && it != PHONE_AUTO }
-        withTts { t ->
-            apply(t, phoneVoice, rate)
-            t.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "daysum-reply")
-        }
+        speakWithPhone(clean, voiceName?.takeIf { !BuiltInVoice.isBuiltIn(it) && it != PHONE_AUTO }, rate)
     }
 
+    private fun speakWithPhone(clean: String, phoneVoice: String?, rate: Float) = withTts { t ->
+        apply(t, phoneVoice, rate)
+        t.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "daysum-reply")
+    }
+
+    private var watchdog: Runnable? = null
+
     fun stop() {
+        watchdog?.let { main.removeCallbacks(it) }
+        watchdog = null
         if (serviceUsed) send(VoiceService.ACTION_STOP)
         main.post { runCatching { tts?.stop() } }
     }
@@ -168,5 +189,7 @@ class Speaker(private val context: Context) {
         const val GOOGLE_TTS = "com.google.android.tts"
         const val DEFAULT_RATE = 1.0f
         const val PHONE_AUTO = "phone:auto"
+        /** First answer includes loading the voice (a second or two on most phones). */
+        private const val WATCHDOG_MS = 12_000L
     }
 }

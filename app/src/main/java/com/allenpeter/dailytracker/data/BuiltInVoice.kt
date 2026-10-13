@@ -2,9 +2,11 @@ package com.allenpeter.dailytracker.data
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
+import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -17,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Daysum's own voice: neural text-to-speech that runs on the phone (sherpa-onnx + Piper voices),
  * so it sounds the same on every phone, needs no internet and no Google services.
- * Audio is streamed while it's generated, so speech starts almost immediately.
+ * Each sentence plays as soon as it's ready, while the next one is generated.
  */
 class BuiltInVoice(private val context: Context) {
 
@@ -27,7 +29,6 @@ class BuiltInVoice(private val context: Context) {
     private val generation = AtomicInteger(0)
     private var tts: OfflineTts? = null
     private var loadedPack: String? = null
-    @Volatile private var track: AudioTrack? = null
 
     /** False if the build didn't include the voice files (then the phone's own voice is used). */
     fun isAvailable(): Boolean =
@@ -45,21 +46,53 @@ class BuiltInVoice(private val context: Context) {
     /** Called (on the voice thread) when the built-in voice can't speak, so the caller can fall back. */
     var onFailure: ((text: String, error: Throwable) -> Unit)? = null
 
-    fun speak(text: String, id: String?, speed: Float) {
+    private val main = Handler(Looper.getMainLooper())
+    private val queue = ArrayDeque<File>()
+    private var player: MediaPlayer? = null
+    private var focus: AudioFocusRequest? = null
+    private var requestId = 0L
+    private var finishedGenerating = true
+
+    /**
+     * Speaks [text]: each sentence is generated in full, saved as a short WAV file and played
+     * with Android's media player, while the next sentence is being generated.
+     * (Not the engine's streaming callback: its JNI lookup doesn't match how current Kotlin builds
+     * lambdas, so it silently never delivers audio.)
+     */
+    fun speak(text: String, id: String?, speed: Float, request: Long = 0L) {
         val opt = option(id) ?: return
         val my = generation.incrementAndGet()
-        halt()
+        main.post {
+            stopPlayback()
+            requestId = request
+            finishedGenerating = false
+        }
         worker.execute {
             if (my != generation.get()) return@execute
             try {
                 val engine = engine(opt.pack)
-                val out = openTrack(engine.sampleRate())
-                engine.generateWithCallback(text, opt.speaker, speed.coerceIn(0.6f, 1.8f)) { samples ->
-                    write(out, samples, my)
+                VoiceGuard.setStatus(context, request, "generating")
+                var parts = 0
+                for ((i, sentence) in sentences(text).withIndex()) {
+                    if (my != generation.get()) return@execute
+                    val audio = engine.generate(sentence, opt.speaker, speed.coerceIn(0.6f, 1.8f))
+                    if (audio.samples.isEmpty()) continue
+                    val f = File(context.cacheDir, "voice-$my-$i.wav")
+                    writeWav(f, audio.samples, audio.sampleRate)
+                    parts++
+                    main.post { if (my == generation.get()) enqueue(f) else f.delete() }
+                }
+                if (parts == 0) throw IllegalStateException("The voice produced no audio")
+                main.post {
+                    if (my == generation.get()) {
+                        finishedGenerating = true
+                        if (player == null && queue.isEmpty()) done()
+                    }
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Built-in voice failed", e)
                 VoiceGuard.recordError(context, e.message ?: e.javaClass.simpleName)
+                VoiceGuard.setStatus(context, request, "failed")
                 onFailure?.invoke(text, e)
             }
         }
@@ -67,24 +100,108 @@ class BuiltInVoice(private val context: Context) {
 
     fun stop() {
         generation.incrementAndGet()
-        halt()
+        main.post { stopPlayback() }
     }
 
-    /** Writes without ever blocking forever, so "stop" always takes effect. Returns 0 to stop generating. */
-    private fun write(out: AudioTrack, samples: FloatArray, my: Int): Int {
-        var offset = 0
-        while (offset < samples.size) {
-            if (my != generation.get()) return 0
-            val n = out.write(samples, offset, samples.size - offset, AudioTrack.WRITE_NON_BLOCKING)
-            if (n < 0) return 0
-            offset += n
-            if (n == 0) Thread.sleep(8)
+    private fun enqueue(f: File) {
+        queue.addLast(f)
+        if (player == null) playNext()
+    }
+
+    private fun playNext() {
+        val f = queue.removeFirstOrNull()
+        if (f == null) {
+            player = null
+            if (finishedGenerating) done()
+            return
         }
-        return 1
+        if (focus == null) requestFocus()
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(attrs)
+            mp.setDataSource(f.absolutePath)
+            mp.setOnCompletionListener {
+                it.release()
+                f.delete()
+                player = null
+                playNext()
+            }
+            mp.setOnErrorListener { p, what, extra ->
+                VoiceGuard.recordError(context, "Player error $what/$extra")
+                p.release()
+                f.delete()
+                player = null
+                playNext()
+                true
+            }
+            mp.prepare()
+            mp.start()
+            player = mp
+            VoiceGuard.setStatus(context, requestId, "playing")
+        } catch (e: Exception) {
+            VoiceGuard.recordError(context, "Couldn't play: ${e.message ?: e.javaClass.simpleName}")
+            runCatching { mp.release() }
+            f.delete()
+            player = null
+            playNext()
+        }
     }
 
-    private fun halt() {
-        track?.let { runCatching { it.pause(); it.flush() } }
+    private fun done() {
+        VoiceGuard.setStatus(context, requestId, "done")
+        abandonFocus()
+    }
+
+    private fun stopPlayback() {
+        player?.let { runCatching { it.stop() }; runCatching { it.release() } }
+        player = null
+        queue.forEach { it.delete() }
+        queue.clear()
+        abandonFocus()
+    }
+
+    /** Lowers music from other apps while Daysum talks, then gives it back. */
+    private fun requestFocus() {
+        val am = context.getSystemService(AudioManager::class.java) ?: return
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+            )
+            .build()
+        runCatching { am.requestAudioFocus(req) }
+        focus = req
+    }
+
+    private fun abandonFocus() {
+        val req = focus ?: return
+        focus = null
+        runCatching { context.getSystemService(AudioManager::class.java)?.abandonAudioFocusRequest(req) }
+    }
+
+    private fun sentences(text: String): List<String> =
+        text.split(Regex("(?<=[.!?])\\s+|\\n+")).map { it.trim() }.filter { it.any(Char::isLetterOrDigit) }
+
+    /** 16-bit mono PCM WAV. */
+    private fun writeWav(f: File, samples: FloatArray, rate: Int) {
+        val data = ByteArray(samples.size * 2)
+        for (i in samples.indices) {
+            val v = (samples[i].coerceIn(-1f, 1f) * 32767f).toInt()
+            data[2 * i] = (v and 0xff).toByte()
+            data[2 * i + 1] = ((v shr 8) and 0xff).toByte()
+        }
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + data.size); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(rate); putInt(rate * 2); putShort(2); putShort(16)
+            put("data".toByteArray()); putInt(data.size)
+        }.array()
+        f.outputStream().use {
+            it.write(header)
+            it.write(data)
+        }
     }
 
     private fun engine(pack: String): OfflineTts {
@@ -111,31 +228,6 @@ class BuiltInVoice(private val context: Context) {
             loadedPack = pack
             VoiceGuard.loaded(context)
         }
-    }
-
-    private fun openTrack(rate: Int): AudioTrack {
-        track?.let { t ->
-            if (t.sampleRate == rate && t.state == AudioTrack.STATE_INITIALIZED) {
-                t.play()
-                return t
-            }
-            runCatching { t.release() }
-        }
-        val attributes = AudioAttributes.Builder()
-            // Media volume: the volume people actually turn up. (The "assistant" stream is silent on some phones.)
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-            .setSampleRate(rate)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
-        val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
-        val t = AudioTrack(attributes, format, maxOf(min, rate) * 2, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE)
-        t.play()
-        track = t
-        return t
     }
 
     /** The pronunciation data must be real files, so it's copied out of the app once (~2 MB). */

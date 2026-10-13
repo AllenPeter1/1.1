@@ -46,7 +46,7 @@ class VoiceService : Service() {
             ACTION_SPEAK -> {
                 val text = intent.getStringExtra(EXTRA_TEXT).orEmpty()
                 if (text.isNotBlank()) {
-                    voice.speak(text, intent.getStringExtra(EXTRA_VOICE), intent.getFloatExtra(EXTRA_RATE, 1f))
+                    voice.speak(text, intent.getStringExtra(EXTRA_VOICE), intent.getFloatExtra(EXTRA_RATE, 1f), intent.getLongExtra(EXTRA_REQUEST, 0L))
                 }
             }
             ACTION_WARM_UP -> voice.warmUp(intent.getStringExtra(EXTRA_VOICE))
@@ -73,6 +73,7 @@ class VoiceService : Service() {
         const val ACTION_WARM_UP = "com.allenpeter.dailytracker.voice.WARM_UP"
         const val ACTION_STOP = "com.allenpeter.dailytracker.voice.STOP"
         const val EXTRA_TEXT = "text"
+        const val EXTRA_REQUEST = "request"
         const val EXTRA_VOICE = "voice"
         const val EXTRA_RATE = "rate"
         private const val IDLE_MS = 3 * 60_000L
@@ -114,6 +115,22 @@ object VoiceGuard {
 
     fun recordError(context: Context, message: String) {
         runCatching { File(context.filesDir, "$FILE.error").writeText(message.take(200)) }
+    }
+
+    /** What happened to the latest reply: "generating", "playing", "done" or "failed". */
+    fun setStatus(context: Context, request: Long, status: String) {
+        runCatching { File(context.filesDir, "$FILE.status").writeText("$request:$status") }
+    }
+
+    fun status(context: Context): Pair<Long, String>? = runCatching {
+        val (id, st) = File(context.filesDir, "$FILE.status").readText().trim().split(":", limit = 2)
+        id.toLong() to st
+    }.getOrNull()
+
+    /** The built-in voice didn't play in time: count it like a failed start. */
+    fun silent(context: Context) {
+        runCatching { file(context).writeText((failures(context) + 1).toString()) }
+        recordError(context, "The built-in voice didn't play in time")
     }
 
     /** The last problem the built-in voice reported, for Settings; null if none. */
