@@ -87,6 +87,7 @@ class BuiltInVoice(private val context: Context) {
         if (current != null && loadedPack == pack) return current
         current?.let { runCatching { it.release() } }
         tts = null
+        VoiceGuard.beforeLoad(context)
         val config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
@@ -103,6 +104,7 @@ class BuiltInVoice(private val context: Context) {
         return OfflineTts(context.assets, config).also {
             tts = it
             loadedPack = pack
+            VoiceGuard.loaded(context)
         }
     }
 

@@ -20,7 +20,8 @@ fi
 # fetch <release package> <folder in assets> <model file inside the package>
 fetch() {
   local pack=$1 dest=$2 model=$3
-  if [ -f "$ASSETS/$dest/model.onnx" ]; then return; fi
+  if [ -f "$ASSETS/$dest/.pack" ] && [ "$(cat "$ASSETS/$dest/.pack")" = "$pack" ]; then return; fi
+  rm -rf "${ASSETS:?}/$dest"
   echo "Downloading voice pack $pack…"
   local tmp
   tmp=$(mktemp -d)
@@ -28,6 +29,7 @@ fetch() {
   mkdir -p "$ASSETS/$dest"
   cp "$tmp/$pack/$model" "$ASSETS/$dest/model.onnx"
   cp "$tmp/$pack/tokens.txt" "$ASSETS/$dest/tokens.txt"
+  echo "$pack" > "$ASSETS/$dest/.pack"
   if [ ! -d "$ASSETS/espeak-ng-data" ]; then
     cp -r "$tmp/$pack/espeak-ng-data" "$ASSETS/espeak-ng-data"
     # Keep English only: the other 100+ language dictionaries add ~17 MB.
@@ -37,7 +39,8 @@ fetch() {
 }
 
 # Jenny: clear British English woman (default). L2-ARCTIC: Indian English voices (2 women, 2 men).
-fetch vits-piper-en_GB-jenny_dioco-medium-fp16 jenny en_GB-jenny_dioco-medium.onnx
-fetch vits-piper-en_US-l2arctic-medium-fp16 indian en_US-l2arctic-medium.onnx
+# int8 packages: they run on phone (ARM) processors. The fp16 ones fail to load on ARM.
+fetch vits-piper-en_GB-jenny_dioco-medium-int8 jenny en_GB-jenny_dioco-medium.onnx
+fetch vits-piper-en_US-l2arctic-medium-int8 indian en_US-l2arctic-medium.onnx
 
 du -sh "$LIB" "$ASSETS"

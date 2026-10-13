@@ -98,11 +98,12 @@ android {
 // before anything else runs, so the build works even if the workflow step is missing or skipped.
 val voiceLib = file("libs/sherpa-onnx-1.13.8.aar")
 val voiceModel = file("src/main/assets/voices/jenny/model.onnx")
+val voicePack = file("src/main/assets/voices/jenny/.pack")
 val fetchVoice by tasks.registering(Exec::class) {
     description = "Downloads Daysum's built-in voice (scripts/fetch-voice.sh)."
     workingDir = rootProject.projectDir
     commandLine("bash", "scripts/fetch-voice.sh")
-    onlyIf { !voiceLib.exists() || !voiceModel.exists() }
+    onlyIf { !voiceLib.exists() || !voiceModel.exists() || !voicePack.exists() || !voicePack.readText().contains("int8") }
 }
 tasks.configureEach {
     if (name != "fetchVoice" && name != "clean" && !name.startsWith("prepareKotlinBuildScriptModel")) dependsOn(fetchVoice)

@@ -70,6 +70,8 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun loadVoices() = c.speaker.allVoices { _voices.value = it }
     fun defaultVoiceId(): String? = if (c.speaker.builtIn.isAvailable()) com.allenpeter.dailytracker.data.BuiltInVoice.DEFAULT_ID else null
     fun hasGoogleVoices(): Boolean = c.speaker.hasGoogleEngine()
+    fun builtInVoiceFailed(): Boolean = c.speaker.builtIn.isAvailable() && !c.speaker.builtInReady()
+    fun retryBuiltInVoice() = com.allenpeter.dailytracker.data.VoiceGuard.reset(c.context)
     fun setVoice(name: String?, rate: Float) = act { settingsRepository.setVoice(name, rate) }
     fun stopVoice() = c.speaker.stop()
 

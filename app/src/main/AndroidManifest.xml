@@ -63,6 +63,12 @@
             </intent-filter>
         </activity>
 
+        <!-- The built-in voice runs in its own process, so it can never close the app. -->
+        <service
+            android:name=".data.VoiceService"
+            android:exported="false"
+            android:process=":voice" />
+
         <receiver
             android:name=".data.SmsReceiver"
             android:exported="true"

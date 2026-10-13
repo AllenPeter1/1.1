@@ -263,7 +263,17 @@ fun SettingsScreen() {
                     "Allow SMS once — card, bank and UPI messages become entries",
                 ) { dialog = SettingsDialog.SMS_INFO }
             }
-            SettingRow(
+            val voiceFailed = remember(resumes, dialog) { vm.builtInVoiceFailed() }
+            if (voiceFailed) {
+                SettingRow(
+                    Icons.Rounded.Tune,
+                    "Assistant voice",
+                    "The built-in voice couldn't start on this phone, so your phone's voice is used. Tap to try again.",
+                ) {
+                    vm.retryBuiltInVoice()
+                    resumes++
+                }
+            } else SettingRow(
                 Icons.Rounded.Tune,
                 "Assistant voice",
                 (

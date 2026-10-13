@@ -24,9 +24,28 @@ class Speaker(private val context: Context) {
     /** Daysum's own natural voice (Jenny, Indian English voices …), used unless the user picks a phone voice. */
     val builtIn = BuiltInVoice(context)
 
+    /** The built-in voice is bundled and hasn't failed to start on this phone. */
+    fun builtInReady(): Boolean = builtIn.isAvailable() && !VoiceGuard.isBroken(context)
+
+    private var serviceUsed = false
+
+    /** The built-in voice runs in its own process (VoiceService), so a failure there can't close the app. */
+    private fun send(action: String, text: String? = null, voice: String? = null, rate: Float = 1f) {
+        runCatching {
+            context.startService(
+                android.content.Intent(context, VoiceService::class.java)
+                    .setAction(action)
+                    .putExtra(VoiceService.EXTRA_TEXT, text)
+                    .putExtra(VoiceService.EXTRA_VOICE, voice)
+                    .putExtra(VoiceService.EXTRA_RATE, rate),
+            )
+            serviceUsed = true
+        }
+    }
+
     /** Loads the chosen voice in the background so the first reply comes out without a pause. */
     fun warmUp(voiceName: String?) {
-        if (BuiltInVoice.isBuiltIn(voiceName)) builtIn.warmUp(voiceName)
+        if (BuiltInVoice.isBuiltIn(voiceName) && builtInReady()) send(VoiceService.ACTION_WARM_UP, voice = voiceName)
     }
     private var tts: TextToSpeech? = null
     private var ready = false
@@ -64,12 +83,12 @@ class Speaker(private val context: Context) {
 
     fun speak(text: String, voiceName: String?, rate: Float) {
         val clean = Spoken.clean(text)
-        if (BuiltInVoice.isBuiltIn(voiceName) && builtIn.isAvailable()) {
+        if (BuiltInVoice.isBuiltIn(voiceName) && builtInReady()) {
             main.post { runCatching { tts?.stop() } }
-            builtIn.speak(clean, voiceName, rate)
+            send(VoiceService.ACTION_SPEAK, clean, voiceName, rate)
             return
         }
-        builtIn.stop()
+        if (serviceUsed) send(VoiceService.ACTION_STOP)
         val phoneVoice = voiceName?.takeIf { !BuiltInVoice.isBuiltIn(it) && it != PHONE_AUTO }
         withTts { t ->
             apply(t, phoneVoice, rate)
@@ -78,13 +97,13 @@ class Speaker(private val context: Context) {
     }
 
     fun stop() {
-        builtIn.stop()
+        if (serviceUsed) send(VoiceService.ACTION_STOP)
         main.post { runCatching { tts?.stop() } }
     }
 
     /** Built-in voices first, then "your phone's voice" and the phone's installed English voices. */
     fun allVoices(onResult: (List<VoiceOption>) -> Unit) {
-        val own = if (builtIn.isAvailable()) {
+        val own = if (builtInReady()) {
             BuiltInVoice.OPTIONS.map { VoiceOption(it.id, it.name, it.detail + " · built in") }
         } else {
             emptyList()

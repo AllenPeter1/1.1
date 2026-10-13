@@ -34,7 +34,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Simple manual dependency container — enough for an app this size. */
-class AppContainer(private val context: Context) {
+class AppContainer(val context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val database: AppDatabase by lazy { AppDatabase.build(context) }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(context) }
@@ -102,6 +102,8 @@ class DailyTrackerApp : Application() {
     @OptIn(FlowPreview::class)
     override fun onCreate() {
         super.onCreate()
+        // The ":voice" process only plays the built-in voice; it needs none of the app's start-up work.
+        if (processName().endsWith(":voice")) return
         container = AppContainer(this)
         Notifications.createChannels(this)
         publishShortcuts()
@@ -123,6 +125,13 @@ class DailyTrackerApp : Application() {
                 .collect { runCatching { TodayWidget.refresh(this@DailyTrackerApp) } }
         }
     }
+
+    private fun processName(): String =
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            getProcessName()
+        } else {
+            runCatching { java.io.File("/proc/self/cmdline").readText().trim('\u0000', ' ') }.getOrDefault("")
+        }
 
     /** Long-press the app icon: "Add task" and "Add money". Made in code so debug builds work too. */
     private fun publishShortcuts() {
