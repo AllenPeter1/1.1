@@ -26,12 +26,12 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.allenpeter.dailytracker"
+        applicationId = "com.allenpeter.daysum"
         minSdk = 26
         targetSdk = 36
         // Every Play upload needs a higher versionCode; the GitHub workflow passes its run number.
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "1.2.0"
+        versionName = "1.3.0"
     }
 
     signingConfigs {

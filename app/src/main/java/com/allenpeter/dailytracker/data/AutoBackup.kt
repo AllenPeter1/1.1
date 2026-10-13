@@ -74,7 +74,7 @@ class AutoBackup(
         } catch (e: BackupException) {
             throw e
         } catch (e: SecurityException) {
-            throw BackupException("Daily Tracker lost access to the backup file. Choose it again.")
+            throw BackupException("Daysum lost access to the backup file. Choose it again.")
         } catch (e: Exception) {
             throw BackupException("Couldn't write the backup: ${e.localizedMessage ?: e.javaClass.simpleName}")
         }
@@ -112,7 +112,7 @@ class AutoBackup(
         )
     }
 
-    /** "Google Drive · DailyTracker-backup.json" for the Settings screen. */
+    /** "Google Drive · Daysum-backup.json" for the Settings screen. */
     suspend fun describe(uriString: String?): String? = withContext(Dispatchers.IO) {
         val uri = uriString?.let(Uri::parse) ?: return@withContext null
         val name = runCatching {
@@ -133,7 +133,7 @@ class AutoBackup(
 
     companion object {
         const val WORK_NAME = "auto-backup"
-        const val FILE_NAME = "DailyTracker-backup.json"
+        const val FILE_NAME = "Daysum-backup.json"
     }
 }
 

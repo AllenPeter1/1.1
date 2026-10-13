@@ -22,6 +22,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import com.allenpeter.dailytracker.domain.Checklist
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Repeat
@@ -88,7 +94,7 @@ fun RoundCheck(checked: Boolean, onToggle: () -> Unit, modifier: Modifier = Modi
  * One task as a card: tick box, text, and small chips for due date (red when overdue),
  * reminder time, repeat and importance. Tap to edit, swipe left to delete.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TaskRow(
     task: TaskEntity,
@@ -127,10 +133,14 @@ fun TaskRow(
                 val day = task.epochDay?.let(LocalDate::ofEpochDay)
                 val repeat = Repeat.fromName(task.repeatRule)
                 val remind = task.remindAt
-                val hasMeta = (showDate && day != null) || remind != null || repeat != Repeat.NONE
+                val steps = Checklist.progress(task.checklist)
+                val list = task.listName
+                val hasNotes = !task.notes.isNullOrBlank()
+                val hasMeta = (showDate && day != null) || remind != null || repeat != Repeat.NONE ||
+                    steps != null || list != null || hasNotes
                 if (hasMeta && !task.done) {
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (showDate && day != null) {
                             val overdue = day.isBefore(today)
                             when {
@@ -150,6 +160,15 @@ fun TaskRow(
                         }
                         if (repeat != Repeat.NONE) {
                             Chip(repeat.adjective, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Repeat)
+                        }
+                        if (steps != null) {
+                            Chip(steps, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Checklist)
+                        }
+                        if (list != null) {
+                            Chip(list, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer, icon = Icons.AutoMirrored.Rounded.Label)
+                        }
+                        if (hasNotes) {
+                            Chip("Note", MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Description)
                         }
                     }
                 }

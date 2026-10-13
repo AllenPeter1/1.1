@@ -1,0 +1,407 @@
+package com.allenpeter.dailytracker.domain
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.temporal.TemporalAdjusters
+
+/** Periods the assistant understands in questions ("this week", "last month" …). */
+enum class AskPeriod(val label: String) {
+    TODAY("today"), YESTERDAY("yesterday"), WEEK("this week"), MONTH("this month"), LAST_MONTH("last month");
+
+    /** Inclusive epoch-day range; weeks start on Monday. */
+    fun range(today: LocalDate): LongRange = when (this) {
+        TODAY -> today.toEpochDay()..today.toEpochDay()
+        YESTERDAY -> today.minusDays(1).toEpochDay()..today.minusDays(1).toEpochDay()
+        WEEK -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toEpochDay()..today.toEpochDay()
+        MONTH -> today.withDayOfMonth(1).toEpochDay()..today.toEpochDay()
+        LAST_MONTH -> today.minusMonths(1).withDayOfMonth(1).toEpochDay()..today.withDayOfMonth(1).minusDays(1).toEpochDay()
+    }
+}
+
+sealed interface Question {
+    data class Spent(val period: AskPeriod, val category: String?) : Question
+    data class Earned(val period: AskPeriod) : Question
+    data object Balance : Question
+    data object BudgetLeft : Question
+    data class Tasks(val day: LocalDate) : Question
+}
+
+sealed interface SmartResult {
+    data class AddTask(
+        val text: String,
+        val day: LocalDate?,
+        val time: LocalTime?,
+        val repeat: Repeat = Repeat.NONE,
+        val important: Boolean = false,
+        val list: String? = null,
+    ) : SmartResult
+
+    data class AddMoney(
+        val type: TxType,
+        val amountCents: Long,
+        val category: String,
+        val note: String,
+        val payment: Payment,
+        val day: LocalDate,
+        val repeat: Repeat = Repeat.NONE,
+    ) : SmartResult
+
+    data class Ask(val question: Question) : SmartResult
+    data object Empty : SmartResult
+}
+
+/**
+ * Turns one line of plain words — typed or spoken — into a task, a money entry or a question:
+ *
+ *  - "coffee 15"                       → expense 15, Food & Dining
+ *  - "lunch 32 card"                   → expense 32, Food & Dining, paid by card
+ *  - "salary 12000"                    → income, Salary
+ *  - "call bank tomorrow 10am"         → task tomorrow with a 10:00 reminder
+ *  - "pay rent every month on the 1st" → repeating task
+ *  - "gym every weekday 6pm #health !" → important repeating task in the "Health" list
+ *  - "how much did I spend this week"  → question
+ *
+ * Everything runs on the phone; no internet or AI service is involved.
+ */
+object SmartInput {
+
+    fun parse(input: String, today: LocalDate = LocalDate.now(), now: LocalTime = LocalTime.now()): SmartResult {
+        val original = input.trim().replace(Regex("\\s+"), " ")
+        if (original.isEmpty()) return SmartResult.Empty
+        question(original.lowercase(), today)?.let { return SmartResult.Ask(it) }
+
+        val w = Work(original)
+
+        // Leading filler: "remind me to …", "add task …", "I need to …".
+        w.cutFirst(Regex("^(please\\s+)?(remind me (to|about|that)|i need to|i have to|i must|don'?t forget to|add (a )?task( to)?|new task|to ?do:?|task:?)\\s+"))
+
+        // List tag and importance.
+        var list: String? = null
+        w.cutFirst(Regex("(?<=^|\\s)#([\\p{L}\\p{N}_-]{1,24})")) { m -> list = m.groupValues[1].replaceFirstChar { it.uppercase() } }
+        var important = false
+        if (w.cutAll(Regex("!+"))) important = true
+        if (w.cutFirst(Regex("\\b(important|urgent|asap|high priority)\\b"))) important = true
+
+        // Repeats.
+        var repeat = Repeat.NONE
+        var repeatDay: DayOfWeek? = null
+        when {
+            w.cutFirst(Regex("\\b(on\\s+)?(every\\s*week\\s*days?|every\\s+weekday|weekdays|mon(day)?\\s*(to|-)\\s*fri(day)?)\\b")) -> repeat = Repeat.WEEKDAYS
+            w.cutFirst(Regex("\\b(every\\s*day|everyday|daily|each day)\\b")) -> repeat = Repeat.DAILY
+            w.cutFirst(Regex("\\b(every|each)\\s+(${WEEKDAY_ALT})\\b")) { m -> repeatDay = weekday(m.groupValues[2]) } -> repeat = Repeat.WEEKLY
+            w.cutFirst(Regex("\\b(every\\s*week|weekly|each week)\\b")) -> repeat = Repeat.WEEKLY
+            w.cutFirst(Regex("\\b(every\\s*month|monthly|each month)\\b")) -> repeat = Repeat.MONTHLY
+            w.cutFirst(Regex("\\b(every\\s*year|yearly|annually|each year)\\b")) -> repeat = Repeat.YEARLY
+        }
+
+        // Time of day.
+        var time: LocalTime? = null
+        var day: LocalDate? = null
+        w.cutFirst(Regex("\\bin\\s+(\\d{1,3})\\s*(min|mins|minutes|minute|hour|hours|hr|hrs|h)\\b")) { m ->
+            val n = m.groupValues[1].toLong()
+            val at = LocalDateTime.of(today, now).plusMinutes(if (m.groupValues[2].startsWith("h")) n * 60 else n)
+            time = at.toLocalTime().withSecond(0).withNano(0)
+            day = at.toLocalDate()
+        }
+        if (time == null) {
+            w.cutFirst(Regex("\\b(?:at\\s+|by\\s+)?(\\d{1,2})(?:[:.](\\d{2}))?\\s*(am|pm|a\\.m\\.?|p\\.m\\.?)(?=\\s|$|[,;])")) { m ->
+                time = clock(m.groupValues[1].toInt(), m.groupValues[2].ifEmpty { "0" }.toInt(), m.groupValues[3].startsWith("p"))
+            }
+        }
+        if (time == null) {
+            w.cutFirst(Regex("\\b(?:at\\s+|by\\s+)?([01]?\\d|2[0-3]):([0-5]\\d)\\b")) { m ->
+                time = LocalTime.of(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+            }
+        }
+        if (time == null) {
+            w.cutFirst(Regex("\\bat\\s+(\\d{1,2})\\b(?!\\s*(aed|dhs?|inr|rs|usd|k\\b|%|[₹\$€£]))")) { m ->
+                val h = m.groupValues[1].toInt()
+                // "at 5" means 5 pm; "at 9" means 9 am — what people usually mean for reminders.
+                time = when {
+                    h in 1..6 -> LocalTime.of(h + 12, 0)
+                    h in 7..23 -> LocalTime.of(h, 0)
+                    else -> null
+                }
+            }
+        }
+        if (time == null) {
+            when {
+                w.cutFirst(Regex("\\b(in the\\s+|this\\s+)?morning\\b")) -> time = LocalTime.of(9, 0)
+                w.cutFirst(Regex("\\b(at|by|around|before)\\s+(noon|midday)\\b|\\bmidday\\b")) -> time = LocalTime.of(12, 0)
+                w.cutFirst(Regex("\\b(in the\\s+|this\\s+)?afternoon\\b")) -> time = LocalTime.of(14, 0)
+                w.cutFirst(Regex("\\b(in the\\s+|this\\s+)?evening\\b")) -> time = LocalTime.of(18, 0)
+                w.cutFirst(Regex("\\btonight\\b")) -> {
+                    time = LocalTime.of(20, 0)
+                    day = today
+                }
+            }
+        }
+
+        // Date.
+        var dayOfMonth: Int? = null
+        if (day == null) {
+            when {
+                w.cutFirst(Regex("\\b(the\\s+)?day after tomorrow\\b")) -> day = today.plusDays(2)
+                w.cutFirst(Regex("\\b(tomorrow|tmrw|tmr|tomo|tommorow|tomorow)\\b")) -> day = today.plusDays(1)
+                w.cutFirst(Regex("\\btoday\\b")) -> day = today
+                w.cutFirst(Regex("\\byesterday\\b")) -> day = today.minusDays(1)
+                w.cutFirst(Regex("\\bnext week\\b")) -> day = today.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+                w.cutFirst(Regex("\\bnext month\\b")) -> day = today.plusMonths(1).withDayOfMonth(1)
+                w.cutFirst(Regex("\\bin\\s+(\\d{1,3}|a|one|two|three)\\s*(day|days|week|weeks|month|months)\\b")) { m ->
+                    val n = when (val g = m.groupValues[1]) { "a", "one" -> 1L; "two" -> 2L; "three" -> 3L; else -> g.toLong() }
+                    day = when {
+                        m.groupValues[2].startsWith("day") -> today.plusDays(n)
+                        m.groupValues[2].startsWith("week") -> today.plusWeeks(n)
+                        else -> today.plusMonths(n)
+                    }
+                } -> Unit
+                w.cutFirst(Regex("\\b(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?($MONTH_ALT)[a-z]*\\b")) { m ->
+                    day = monthDay(today, m.groupValues[2], m.groupValues[1].toInt())
+                } -> Unit
+                w.cutFirst(Regex("\\b(?:on\\s+)?($MONTH_ALT)[a-z]*\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b")) { m ->
+                    day = monthDay(today, m.groupValues[1], m.groupValues[2].toInt())
+                } -> Unit
+                w.cutFirst(Regex("\\b(?:on\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](\\d{2,4}))?\\b")) { m ->
+                    // Day first, as written in the Gulf and India: 15/10 = 15 October.
+                    val y = m.groupValues[3].takeIf { it.isNotEmpty() }?.toInt()?.let { if (it < 100) 2000 + it else it } ?: today.year
+                    day = runCatching { LocalDate.of(y, m.groupValues[2].toInt(), m.groupValues[1].toInt()) }.getOrNull()
+                } -> Unit
+                w.cutFirst(Regex("\\b(?:on\\s+|this\\s+|next\\s+|coming\\s+)?($WEEKDAY_ALT)\\b")) { m ->
+                    val dow = weekday(m.groupValues[1])
+                    if (dow != null) {
+                        day = if (m.value.trim().startsWith("next") || m.value.trim().startsWith("coming")) {
+                            today.with(TemporalAdjusters.next(dow))
+                        } else {
+                            today.with(TemporalAdjusters.nextOrSame(dow))
+                        }
+                    }
+                } -> Unit
+                w.cutFirst(Regex("\\b(?:on\\s+)?(?:the\\s+)?(\\d{1,2})(st|nd|rd|th)\\b")) { m -> dayOfMonth = m.groupValues[1].toInt() } -> Unit
+                w.cutFirst(Regex("\\bon\\s+(?:the\\s+)?(\\d{1,2})\\b(?![.,]\\d)")) { m -> dayOfMonth = m.groupValues[1].toInt() } -> Unit
+            }
+        }
+        if (repeat == Repeat.WEEKLY && repeatDay != null && day == null) day = today.with(TemporalAdjusters.nextOrSame(repeatDay!!))
+
+        // Amount (only taken out of the text if this turns out to be money).
+        val amount = findAmount(w.low())
+        val low = w.low()
+        val expenseVerb = EXPENSE_VERB.containsMatchIn(low)
+        // "500 from dad" is money coming in; "groceries from lulu 50" is still spending.
+        val incomeVerb = INCOME_VERB.containsMatchIn(low) ||
+            (Regex("\\bfrom\\b").containsMatchIn(low) && !expenseVerb && !CategoryGuess.knows(TxType.EXPENSE, low))
+        val startsWithTaskVerb = TASK_VERB.containsMatchIn(low.trimStart())
+        val restWords = low.split(' ').filter { it.isNotBlank() && it.any(Char::isLetter) }
+
+        val futureDate = (day?.isAfter(today) == true) || (dayOfMonth != null && dayOfMonth!! > today.dayOfMonth && !expenseVerb && !incomeVerb)
+        val isMoney = amount != null && !futureDate && time == null && list == null &&
+            !(startsWithTaskVerb && !expenseVerb && !incomeVerb && !amount.marked) &&
+            (
+                expenseVerb || incomeVerb || amount.marked ||
+                    CategoryGuess.knows(TxType.EXPENSE, low) || CategoryGuess.knows(TxType.INCOME, low) ||
+                    restWords.size <= 3
+                )
+
+        if (isMoney && amount != null) {
+            w.cut(amount.range)
+            val type = if (incomeVerb && !expenseVerb) TxType.INCOME else TxType.EXPENSE
+            var payment = Payment.UNSET
+            PAYMENTS.forEach { (p, rx) ->
+                if (payment == Payment.UNSET && w.cutFirst(rx)) payment = p
+            }
+            w.cutAll(EXPENSE_VERB)
+            if (type == TxType.INCOME) w.cutAll(Regex("\\b(salary|received|receive|earned|earn|income|credited|got paid|got)\\b"))
+            val moneyDay = day ?: dayOfMonth?.let { pastDayOfMonth(today, it) } ?: today
+            val note = tidy(w.text(), stripFillers = true)
+            val catSource = low + " " + note.lowercase()
+            val category = CategoryGuess.guess(type, catSource).let { c ->
+                if (type == TxType.INCOME && c == "Other" && Regex("\\bsalary\\b").containsMatchIn(low)) "Salary" else c
+            }
+            return SmartResult.AddMoney(
+                type = type,
+                amountCents = amount.cents,
+                category = category,
+                note = note,
+                payment = payment,
+                day = if (moneyDay.isAfter(today)) today else moneyDay,
+                repeat = if (repeat in Repeat.forMoney) repeat else Repeat.NONE,
+            )
+        }
+
+        val taskDay = day
+            ?: dayOfMonth?.let { futureDayOfMonth(today, it) }
+            ?: time?.let { if (it.isAfter(now)) today else today.plusDays(1) }
+        val text = tidy(w.text(), stripFillers = false).ifBlank { tidy(original, false) }
+        return SmartResult.AddTask(
+            text = text,
+            day = taskDay,
+            time = time,
+            repeat = repeat,
+            important = important,
+            list = list,
+        )
+    }
+
+    // ---- Questions (mostly from the voice assistant) ----
+
+    private fun question(low: String, today: LocalDate): Question? {
+        val q = low.trim().trimEnd('?', '.', '!').trim()
+        val asks = Regex("^(how|what|what's|whats|show|tell|list|read|which|do i|did i|am i|give me)\\b").containsMatchIn(q) ||
+            q.endsWith("?") || low.trim().endsWith("?")
+        if (!asks) return null
+        fun period(default: AskPeriod): AskPeriod = when {
+            Regex("\\byesterday\\b").containsMatchIn(q) -> AskPeriod.YESTERDAY
+            Regex("\\blast month\\b").containsMatchIn(q) -> AskPeriod.LAST_MONTH
+            Regex("\\b(this )?month\\b").containsMatchIn(q) -> AskPeriod.MONTH
+            Regex("\\b(this )?week\\b").containsMatchIn(q) -> AskPeriod.WEEK
+            Regex("\\btoday\\b").containsMatchIn(q) -> AskPeriod.TODAY
+            else -> default
+        }
+        return when {
+            Regex("\\bbudget\\b").containsMatchIn(q) -> Question.BudgetLeft
+            Regex("\\bbalance\\b|\\bhow much (money )?(do i have|is left|have i got)\\b").containsMatchIn(q) -> Question.Balance
+            Regex("\\b(earn|earned|income|receive|received|made)\\b").containsMatchIn(q) -> Question.Earned(period(AskPeriod.MONTH))
+            Regex("\\b(spend|spent|spending|expenses?|cost)\\b").containsMatchIn(q) -> {
+                val on = Regex("\\bon\\s+([a-z &]+?)(?:\\s+(this|last|today|yesterday|in)\\b|$)").find(q)?.groupValues?.get(1)
+                val cat = on?.let { CategoryGuess.guess(TxType.EXPENSE, it) }?.takeIf { it != "Other" }
+                Question.Spent(period(AskPeriod.TODAY), cat)
+            }
+            Regex("\\b(task|tasks|to ?do|todos|plan|plans|agenda|schedule|on my list)\\b").containsMatchIn(q) ||
+                Regex("\\bwhat'?s on\\b").containsMatchIn(q) -> {
+                Question.Tasks(if (Regex("\\btomorrow\\b").containsMatchIn(q)) today.plusDays(1) else today)
+            }
+            else -> null
+        }
+    }
+
+    // ---- Helpers ----
+
+    data class Amount(val cents: Long, val range: IntRange, val marked: Boolean)
+
+    private val CURRENCY = "aed|dhs?|dirhams?|rs\\.?|inr|rupees?|usd|sar|qar|omr|kwd|bhd|eur|gbp|[₹\$€£]"
+
+    /** Finds the amount: "AED 1,250.50", "₹500", "45 dhs", "5k", or a plain number like "32". */
+    fun findAmount(low: String): Amount? {
+        val num = "(\\d{1,3}(?:,\\d{2,3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)"
+        Regex("(?<![\\p{L}])($CURRENCY)\\s*$num").find(low)?.let { m ->
+            return toCents(m.groupValues[2], 1)?.let { Amount(it, m.range, true) }
+        }
+        Regex("$num\\s*(k|aed|dhs?|dirhams?|rs|inr|rupees?|bucks|usd|dollars?|sar|riyals?|qar|omr|kwd|bhd|eur|euros?|gbp|pounds?)(?![\\p{L}])").find(low)?.let { m ->
+            val mult = if (m.groupValues[2] == "k") 1000 else 1
+            return toCents(m.groupValues[1], mult)?.let { Amount(it, m.range, true) }
+        }
+        val bare = Regex("(?<![\\p{L}\\d.,:/#])$num(?![\\p{L}\\d:/%])").findAll(low).toList()
+        val m = bare.lastOrNull() ?: return null
+        return toCents(m.groupValues[1], 1)?.let { Amount(it, m.range, false) }
+    }
+
+    private fun toCents(text: String, mult: Int): Long? = runCatching {
+        BigDecimal(text.replace(",", "")).multiply(BigDecimal(mult)).setScale(2, RoundingMode.HALF_UP).unscaledValue().longValueExact()
+    }.getOrNull()?.takeIf { it > 0 }
+
+    private val EXPENSE_VERB = Regex("\\b(spent|spend|paid|pay for|bought|cost|costs|purchased|expense|lost|gave)\\b")
+    private val INCOME_VERB = Regex("\\b(salary|received|receive|earned|earn|income|credited|bonus|refund|cashback|sold|got paid|freelance|dividend)\\b|\\bgot\\b.*\\bfrom\\b")
+    private val TASK_VERB = Regex(
+        "^(call|email|mail|text|message|whatsapp|meet|meeting|visit|book|buy|pick|pickup|drop|send|finish|submit|clean|fix|check|read|write|" +
+            "prepare|renew|cancel|ask|schedule|plan|go|take|bring|return|collect|order|apply|pay|study|learn|practice|wash|cook|water|feed|update|review)\\b",
+    )
+    private val PAYMENTS: List<Pair<Payment, Regex>> = listOf(
+        Payment.WALLET to Regex("\\b(?:by|with|via|using|through|on)?\\s*(upi|gpay|google pay|phonepe|paytm|apple pay|samsung pay|wallet)\\b"),
+        Payment.CARD to Regex("\\b(?:by|with|via|using|through|on)?\\s*(credit card|debit card|card|visa|mastercard|amex)\\b"),
+        Payment.BANK to Regex("\\b(?:by|with|via|using|through)?\\s*(bank transfer|transfer|neft|imps|rtgs)\\b"),
+        Payment.CASH to Regex("\\b(?:by|with|in|using)?\\s*(cash)\\b"),
+    )
+
+    private const val WEEKDAY_ALT = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun"
+    private const val MONTH_ALT = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+
+    private fun weekday(word: String): DayOfWeek? = when (word.take(3)) {
+        "mon" -> DayOfWeek.MONDAY
+        "tue" -> DayOfWeek.TUESDAY
+        "wed" -> DayOfWeek.WEDNESDAY
+        "thu" -> DayOfWeek.THURSDAY
+        "fri" -> DayOfWeek.FRIDAY
+        "sat" -> DayOfWeek.SATURDAY
+        "sun" -> DayOfWeek.SUNDAY
+        else -> null
+    }
+
+    private fun monthDay(today: LocalDate, month: String, dom: Int): LocalDate? {
+        val m = listOf("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec").indexOf(month.take(3)) + 1
+        if (m == 0) return null
+        return runCatching { LocalDate.of(today.year, m, dom) }.getOrNull()
+    }
+
+    private fun clock(h: Int, min: Int, pm: Boolean): LocalTime? {
+        if (h !in 1..12 || min !in 0..59) return null
+        val hour = when {
+            pm && h < 12 -> h + 12
+            !pm && h == 12 -> 0
+            else -> h
+        }
+        return LocalTime.of(hour, min)
+    }
+
+    /** "the 5th" for a task: this month if still ahead, otherwise next month. */
+    fun futureDayOfMonth(today: LocalDate, dom: Int): LocalDate? {
+        if (dom !in 1..31) return null
+        val thisMonth = today.withDayOfMonth(minOf(dom, today.lengthOfMonth()))
+        if (!thisMonth.isBefore(today)) return thisMonth
+        val next = today.plusMonths(1)
+        return next.withDayOfMonth(minOf(dom, next.lengthOfMonth()))
+    }
+
+    /** "on the 5th" for money already spent: this month if it's passed, otherwise last month. */
+    fun pastDayOfMonth(today: LocalDate, dom: Int): LocalDate? {
+        if (dom !in 1..31) return null
+        if (dom <= today.dayOfMonth) return today.withDayOfMonth(dom)
+        val prev = today.minusMonths(1)
+        return prev.withDayOfMonth(minOf(dom, prev.lengthOfMonth()))
+    }
+
+    private val FILLERS = setOf("on", "for", "at", "from", "to", "the", "a", "an", "my", "i", "in", "of", "by", "with", "and", "via", "some")
+
+    private fun tidy(text: String, stripFillers: Boolean): String {
+        var words = text.replace(Regex("\\s+"), " ").trim().trim(',', '.', ';', ':', '-', ' ').split(' ').filter { it.isNotBlank() }
+        val dangling = setOf("at", "on", "by", "for", "to", "in", "from", "and", "with", "the")
+        while (words.isNotEmpty() && words.last().lowercase() in dangling) words = words.dropLast(1)
+        if (stripFillers) {
+            while (words.isNotEmpty() && words.first().lowercase() in FILLERS) words = words.drop(1)
+        }
+        val out = words.joinToString(" ").trim(',', '.', ';', ':', '-', ' ')
+        return out.replaceFirstChar { it.uppercase() }
+    }
+
+    /** Original text and its lower-case twin, edited together so both stay the same length. */
+    private class Work(original: String) {
+        private val orig = original.toCharArray()
+        private val lowArr = CharArray(orig.size) { orig[it].lowercaseChar() }
+
+        fun low(): String = String(lowArr)
+        fun text(): String = String(orig)
+
+        fun cut(range: IntRange) {
+            for (i in range) if (i in orig.indices) {
+                orig[i] = ' '
+                lowArr[i] = ' '
+            }
+        }
+
+        /** Removes the first match; [onMatch] sees it first. Returns true when something matched. */
+        fun cutFirst(rx: Regex, onMatch: (MatchResult) -> Unit = {}): Boolean {
+            val m = rx.find(low()) ?: return false
+            onMatch(m)
+            cut(m.range)
+            return true
+        }
+
+        fun cutAll(rx: Regex): Boolean {
+            val all = rx.findAll(low()).toList()
+            all.forEach { cut(it.range) }
+            return all.isNotEmpty()
+        }
+    }
+}

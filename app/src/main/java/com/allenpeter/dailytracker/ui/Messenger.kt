@@ -42,4 +42,14 @@ class Messenger(private val scope: CoroutineScope, val host: SnackbarHostState) 
 
 val LocalMessenger = staticCompositionLocalOf<Messenger> { error("Messenger not provided") }
 
-enum class ShortcutAction { ADD_ENTRY, ADD_TASK }
+/** Something the app was opened for: a shortcut, widget button, notification or shared text. */
+sealed interface ShortcutAction {
+    data object ADD_ENTRY : ShortcutAction
+    data object ADD_TASK : ShortcutAction
+    /** Open the voice assistant straight away. */
+    data object VOICE : ShortcutAction
+    /** Open an existing entry (e.g. one added from an SMS) for editing. */
+    data class OpenEntry(val id: Long) : ShortcutAction
+    /** Text shared from another app (a bank SMS, a note …) to turn into a task or entry. */
+    data class Shared(val text: String) : ShortcutAction
+}

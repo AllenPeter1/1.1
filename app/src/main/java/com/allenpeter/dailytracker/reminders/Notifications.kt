@@ -20,6 +20,11 @@ object Notifications {
 
     const val CHANNEL_TASKS = "task_reminders"
     const val CHANNEL_CHECK_IN = "daily_check_in"
+    const val CHANNEL_MONEY = "money_alerts"
+    const val CHANNEL_SUMMARY = "weekly_summary"
+    private const val BUDGET_ID = Int.MAX_VALUE - 6
+    private const val WEEKLY_ID = Int.MAX_VALUE - 7
+    private const val BRAND = 0xFF2F54EB.toInt()
     private const val CHECK_IN_ID = Int.MAX_VALUE - 2
 
     fun createChannels(context: Context) {
@@ -33,6 +38,16 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_CHECK_IN, "Daily check-in", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "An evening nudge to log the day's spending"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_MONEY, "Money alerts", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Entries added from bank SMS, and budget warnings"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_SUMMARY, "Weekly summary", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Your week in one line, on Sunday evening"
             },
         )
     }
@@ -111,6 +126,79 @@ object Notifications {
     }
 
     private const val TEST_ID = Int.MAX_VALUE - 5
+
+    /** "Added AED 45.50 · Carrefour" after reading a bank SMS, with Undo and tap-to-edit. */
+    @SuppressLint("MissingPermission")
+    fun showSmsAdded(context: Context, txId: Long, title: String, text: String) {
+        if (!canPost(context)) return
+        val id = smsNotificationId(txId)
+        val open = PendingIntent.getActivity(
+            context, id,
+            Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_OPEN_ENTRY)
+                .putExtra(MainActivity.EXTRA_ENTRY_ID, txId)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val undo = PendingIntent.getBroadcast(
+            context, id,
+            Intent(context, ReminderReceiver::class.java)
+                .setAction(ReminderReceiver.ACTION_UNDO_TX)
+                .putExtra(ReminderReceiver.EXTRA_TX_ID, txId),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_MONEY)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(BRAND)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .addAction(0, "Edit", open)
+            .addAction(0, "Undo", undo)
+        notify(context, id, builder)
+    }
+
+    fun smsNotificationId(txId: Long): Int = 1_000_000_000 + (txId % 100_000_000).toInt()
+
+    fun cancel(context: Context, id: Int) = NotificationManagerCompat.from(context).cancel(id)
+
+    @SuppressLint("MissingPermission")
+    fun showBudgetAlert(context: Context, title: String, text: String) {
+        if (!canPost(context)) return
+        val builder = NotificationCompat.Builder(context, CHANNEL_MONEY)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(BRAND)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, BUDGET_ID))
+        notify(context, BUDGET_ID, builder)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showWeekly(context: Context, title: String, text: String) {
+        if (!canPost(context)) return
+        val builder = NotificationCompat.Builder(context, CHANNEL_SUMMARY)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(BRAND)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, WEEKLY_ID))
+        notify(context, WEEKLY_ID, builder)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun notify(context: Context, id: Int, builder: NotificationCompat.Builder) {
+        try {
+            NotificationManagerCompat.from(context).notify(id, builder.build())
+        } catch (e: SecurityException) {
+            // Notification permission was withdrawn; nothing to show.
+        }
+    }
 
     fun cancelTask(context: Context, taskId: Long) {
         NotificationManagerCompat.from(context).cancel(taskId.toInt())

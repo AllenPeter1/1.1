@@ -15,6 +15,7 @@ import com.allenpeter.dailytracker.data.db.AppDatabase
 import com.allenpeter.dailytracker.data.db.TaskEntity
 import com.allenpeter.dailytracker.data.db.TxEntity
 import com.allenpeter.dailytracker.domain.BackupFrequency
+import com.allenpeter.dailytracker.domain.Streak
 import com.allenpeter.dailytracker.domain.Period
 import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
@@ -58,6 +59,15 @@ data class AppSettings(
     val lastBackupItems: Int = 0,
     /** Why the last automatic backup failed, or null if it worked. */
     val backupError: String? = null,
+    /** Add money automatically from bank / card / UPI SMS (needs SMS permission). */
+    val smsAuto: Boolean = false,
+    /** The voice assistant reads its answers aloud. */
+    val speakReplies: Boolean = true,
+    /** Sunday-evening summary notification. */
+    val weeklySummary: Boolean = true,
+    /** Notify at 80% and 100% of the monthly budget. */
+    val budgetAlerts: Boolean = true,
+    val streak: Streak = Streak.NONE,
 ) {
     val checkInTime: LocalTime get() = LocalTime.of(checkInMinutes / 60, checkInMinutes % 60)
 }
@@ -82,6 +92,14 @@ class SettingsRepository(private val context: Context) {
         val lastBackupAt = longPreferencesKey("backup_last_at")
         val lastBackupItems = intPreferencesKey("backup_last_items")
         val backupError = stringPreferencesKey("backup_error")
+        val smsAuto = booleanPreferencesKey("sms_auto")
+        val speakReplies = booleanPreferencesKey("speak_replies")
+        val weeklySummary = booleanPreferencesKey("weekly_summary")
+        val budgetAlerts = booleanPreferencesKey("budget_alerts")
+        val streakCurrent = intPreferencesKey("streak_current")
+        val streakBest = intPreferencesKey("streak_best")
+        val streakLast = longPreferencesKey("streak_last_day")
+        val budgetAlertSent = stringPreferencesKey("budget_alert_sent")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -104,6 +122,11 @@ class SettingsRepository(private val context: Context) {
                 lastBackupAt = p[Keys.lastBackupAt] ?: 0L,
                 lastBackupItems = p[Keys.lastBackupItems] ?: 0,
                 backupError = p[Keys.backupError],
+                smsAuto = p[Keys.smsAuto] ?: false,
+                speakReplies = p[Keys.speakReplies] ?: true,
+                weeklySummary = p[Keys.weeklySummary] ?: true,
+                budgetAlerts = p[Keys.budgetAlerts] ?: true,
+                streak = Streak(p[Keys.streakCurrent] ?: 0, p[Keys.streakBest] ?: 0, p[Keys.streakLast] ?: Streak.NONE.lastDay),
             )
         }
 
@@ -129,6 +152,35 @@ class SettingsRepository(private val context: Context) {
         it[Keys.lastBackupItems] = items
         it.remove(Keys.backupError)
     }
+    suspend fun setSmsAuto(on: Boolean) = context.dataStore.edit { it[Keys.smsAuto] = on }
+    suspend fun setSpeakReplies(on: Boolean) = context.dataStore.edit { it[Keys.speakReplies] = on }
+    suspend fun setWeeklySummary(on: Boolean) = context.dataStore.edit { it[Keys.weeklySummary] = on }
+    suspend fun setBudgetAlerts(on: Boolean) = context.dataStore.edit { it[Keys.budgetAlerts] = on }
+
+    /** Counts today towards the streak (no-op if already counted). */
+    suspend fun markActive(today: Long) = context.dataStore.edit { p ->
+        val old = Streak(p[Keys.streakCurrent] ?: 0, p[Keys.streakBest] ?: 0, p[Keys.streakLast] ?: Streak.NONE.lastDay)
+        val next = old.mark(today)
+        if (next != old) {
+            p[Keys.streakCurrent] = next.current
+            p[Keys.streakBest] = next.best
+            p[Keys.streakLast] = next.lastDay
+        }
+    }
+
+    /** Returns true the first time [key] (e.g. "2026-10:80") is seen, so each alert fires once. */
+    suspend fun claimBudgetAlert(key: String): Boolean {
+        var fresh = false
+        context.dataStore.edit { p ->
+            val seen = p[Keys.budgetAlertSent].orEmpty().split(',').filter { it.isNotBlank() }
+            if (key !in seen) {
+                fresh = true
+                p[Keys.budgetAlertSent] = (seen.takeLast(6) + key).joinToString(",")
+            }
+        }
+        return fresh
+    }
+
     suspend fun recordBackupError(message: String) = context.dataStore.edit { it[Keys.backupError] = message }
 
     suspend fun finishOnboarding(currencyCode: String, budgetCents: Long) = context.dataStore.edit {
@@ -168,8 +220,18 @@ interface ReminderSink {
     fun cancel(taskId: Long)
 }
 
+/** Things that should happen after the user does something (streak, budget alerts, widget). */
+interface ActivityHooks {
+    suspend fun onTaskActivity() {}
+    suspend fun onMoneyActivity(tx: TxEntity) {}
+}
+
 /** Single entry point the UI uses for tasks and Daybook entries. */
-class TrackerRepository(private val db: AppDatabase, private val reminders: ReminderSink) {
+class TrackerRepository(
+    private val db: AppDatabase,
+    private val reminders: ReminderSink,
+    private val hooks: ActivityHooks = object : ActivityHooks {},
+) {
 
     private val tasks = db.taskDao()
     private val txs = db.txDao()
@@ -182,6 +244,7 @@ class TrackerRepository(private val db: AppDatabase, private val reminders: Remi
     suspend fun addTask(task: TaskEntity): Long {
         val id = tasks.insert(task.copy(id = 0, text = task.text.trim()))
         reminders.schedule(task.copy(id = id))
+        runCatching { hooks.onTaskActivity() }
         return id
     }
 
@@ -219,9 +282,11 @@ class TrackerRepository(private val db: AppDatabase, private val reminders: Remi
                     remindAt = task.remindAt?.let { ReminderTimes.shiftToDay(it, next) },
                 ),
             )
+            runCatching { hooks.onTaskActivity() }
             return next
         }
         updateTask(task.copy(done = !task.done))
+        if (!task.done) runCatching { hooks.onTaskActivity() }
         return null
     }
 
@@ -246,7 +311,8 @@ class TrackerRepository(private val db: AppDatabase, private val reminders: Remi
     suspend fun deleteTx(tx: TxEntity) = txs.delete(tx)
     suspend fun restoreTx(tx: TxEntity) = txs.insertAll(listOf(tx))
 
-    suspend fun saveTx(tx: TxEntity, today: LocalDate = LocalDate.now()) {
+    /** Saves a new or edited entry and returns its id. */
+    suspend fun saveTx(tx: TxEntity, today: LocalDate = LocalDate.now()): Long {
         val repeat = Repeat.fromName(tx.repeatRule)
         val start = LocalDate.ofEpochDay(tx.epochDay)
         val withNext = if (repeat == Repeat.NONE) {
@@ -257,9 +323,28 @@ class TrackerRepository(private val db: AppDatabase, private val reminders: Remi
             val keep = old != null && old.repeatRule == tx.repeatRule && old.epochDay == tx.epochDay && old.repeatNext != null
             tx.copy(repeatNext = if (keep) old!!.repeatNext else repeat.nextAfter(start, start)?.toEpochDay())
         }
-        txs.upsert(withNext)
+        val id = if (withNext.id == 0L) txs.insert(withNext) else withNext.id.also { txs.upsert(withNext) }
         materializeRepeats(today)
+        runCatching { hooks.onMoneyActivity(withNext) }
+        return id
     }
+
+    /** Adds an entry read from a bank SMS unless that SMS was already added. Returns the new id or null. */
+    suspend fun addFromSms(tx: TxEntity): Long? {
+        val ext = tx.externalId ?: return null
+        if (txs.countExternal(ext) > 0) return null
+        val id = txs.insert(tx.copy(id = 0))
+        runCatching { hooks.onMoneyActivity(tx) }
+        return id
+    }
+
+    suspend fun spentOnce(range: LongRange): Long = txs.spent(range.first, range.last)
+    suspend fun spentIn(category: String, range: LongRange): Long = txs.spentIn(category, range.first, range.last)
+    suspend fun earnedOnce(range: LongRange): Long = txs.earned(range.first, range.last)
+    suspend fun balanceOnce(): Long = txs.balanceOnce()
+    suspend fun tasksOn(day: LocalDate, includeOpenPast: Boolean): List<TaskEntity> = tasks.onDay(day.toEpochDay(), includeOpenPast)
+    suspend fun tasksDoneBetween(range: LongRange): Int = tasks.doneBetween(range.first, range.last)
+    fun taskLists(): Flow<List<String>> = tasks.observeLists()
 
     /**
      * Adds the automatic copies of repeating entries (rent on the 1st, salary on the 28th …)

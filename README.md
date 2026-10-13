@@ -1,14 +1,32 @@
-# Daily Tracker — Android app
+# Daysum — Android app
+
+*Your day, summed up.* Tasks, calendar and money in one private, offline app.
+(Formerly "Daily Tracker".)
 
 Native Android version of **Daily Tracker V1** (by Allen): Tasks, Calendar and Daybook in one app.
 Kotlin + Jetpack Compose + Material 3 + Room. Everything is stored on the phone; no account, no internet permission.
-App ID: `com.allenpeter.dailytracker` · targets Android 16 (API 36) · runs on Android 8.0+.
+App ID: `com.allenpeter.daysum` (code package `com.allenpeter.dailytracker`) · targets Android 16 (API 36) · runs on Android 8.0+.
+
+## New in 1.3
+
+| Area | What changed |
+|---|---|
+| **Smart quick add** | One box for everything: "coffee 15" → expense (Food), "salary 12000" → income, "call bank tomorrow 10am" → task with reminder, "gym every weekday 6pm #health !" → important repeating task in a list. A live preview shows what Daysum understood before you add. Undo on every add. |
+| **Voice assistant** | Mic on Home, in the + menu, in Settings and as a long-press shortcut ("Speak"). Adds tasks/money and answers: "how much did I spend this week / on food this month", "what's my balance", "how much budget is left", "what are my tasks tomorrow". Reads answers aloud (can be turned off). Uses the phone's speech service; no microphone permission. |
+| **Bank SMS** | Optional, off by default: card / bank / UPI SMS from UAE and Indian banks become entries automatically, with an Undo/Edit notification. Import the last 30 days. "Paste SMS" in the + menu and "Share → Add to Daysum" work without any permission. OTPs, offers, declined and failed payments are ignored. |
+| **Tasks** | Notes, checklists (2/5 progress chip), lists (Personal, Work, Home, Shopping + your own) with filter chips, Undo after ticking, Upcoming grouped by day. |
+| **Staying on track** | Streak badge on Home, Sunday 7 PM weekly summary, budget alerts at 80% and 100%. |
+| **Daybook** | 6-month in/out trend chart with "you usually spend…" line; SMS entries are tagged. |
+| **Name** | Daily Tracker → **Daysum** (*your day, summed up*). |
+
+Database version 3 (`MIGRATION_2_3` adds task notes/checklist/list and entry source). Backups from 1.0–1.2 still restore.
+All parsing (quick add, voice, SMS) is in `domain/SmartInput.kt`, `domain/BankSms.kt` and `domain/CategoryGuess.kt` and is unit tested.
 
 ## What's inside (version 1.1)
 
 | Screen | Features |
 |---|---|
-| **Opening** | Logo pops in and every letter of "Daily Tracker" drops into place; first launch adds a 3-step setup (currency, optional monthly budget, allow reminders). Respects "remove animations". |
+| **Opening** | Logo pops in and every letter of "Daysum" drops into place; first launch adds a 3-step setup (currency, optional monthly budget, allow reminders). Respects "remove animations". |
 | **Home** | Greeting + date, search, blue summary card (today's tasks done with progress ring, spent today, budget left and daily allowance), quick-add field, Today / Upcoming / Done tabs, task cards with Overdue/Today, reminder, repeat and ⭐ chips. Swipe to delete with Undo. |
 | **Tasks** | Bottom sheet with Today / Tomorrow / pick a date / no date, **reminder time**, **repeat** (daily, weekdays, weekly, monthly, yearly — ticking a repeating task moves it to the next date), **important** flag. |
 | **Reminders** | Notifications with **Mark done** and **Snooze 15 min**, exact timing when allowed, survive restarts and time-zone changes, optional **daily check-in** ("How did today go? Spent AED 187.50…"). |

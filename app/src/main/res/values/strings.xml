@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Daily Tracker</string>
+    <string name="app_name">Daysum</string>
     <string name="shortcut_add_short">Add money</string>
     <string name="shortcut_add_long">Add an expense or income</string>
     <string name="shortcut_task_short">Add task</string>
     <string name="shortcut_task_long">Add a task</string>
-    <string name="widget_label">Daily Tracker · Today</string>
+    <string name="shortcut_voice_short">Speak</string>
+    <string name="shortcut_voice_long">Ask or add by voice</string>
+    <string name="widget_label">Daysum · Today</string>
     <string name="widget_description">Today\'s tasks and spending, with quick add buttons</string>
     <string name="widget_title">Today</string>
     <string name="widget_loading">Loading…</string>
@@ -13,4 +15,5 @@
     <string name="widget_mark_done">Mark done</string>
     <string name="widget_add_task">+ Task</string>
     <string name="widget_add_money">+ Money</string>
+    <string name="share_label">Add to Daysum</string>
 </resources>

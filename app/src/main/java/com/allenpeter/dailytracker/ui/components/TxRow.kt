@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,6 +81,9 @@ fun TxRow(
                     Text(cat.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (Repeat.fromName(tx.repeatRule) != Repeat.NONE) {
                         Icon(Icons.Rounded.Repeat, contentDescription = "Repeats", tint = colors.faint, modifier = Modifier.size(14.dp))
+                    }
+                    if (tx.source == "SMS") {
+                        Icon(Icons.Rounded.Sms, contentDescription = "Added from a bank SMS", tint = colors.faint, modifier = Modifier.size(14.dp))
                     }
                 }
                 if (subtitle.isNotBlank()) {

@@ -45,6 +45,13 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.NotificationAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.NotificationImportant
+import androidx.compose.material.icons.rounded.MarkEmailUnread
+import com.allenpeter.dailytracker.ui.assistant.LocalAssistant
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -126,7 +133,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT }
 
 @Composable
 fun SettingsScreen() {
@@ -148,6 +155,18 @@ fun SettingsScreen() {
     val exactOn = remember(resumes) { vm.canUseExactTiming() }
     val batteryOk = remember(resumes) { vm.isBatteryUnrestricted() }
     val lockAvailable = remember(resumes) { AppLock.isAvailable(context) }
+    val smsReadable = remember(resumes) { vm.canReadSms() }
+    val smsReceivable = remember(resumes) { vm.canReceiveSms() }
+    val assistant = LocalAssistant.current
+    val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        resumes++
+        if (result[android.Manifest.permission.RECEIVE_SMS] == true) {
+            vm.setSmsAuto(true)
+            if (result[android.Manifest.permission.READ_SMS] == true) dialog = SettingsDialog.SMS_IMPORT
+        } else {
+            messenger.show("SMS access wasn't allowed. You can still paste a bank SMS from the + button.")
+        }
+    }
     LaunchedEffect(resumes) { if (resumes > 1) vm.rearm() }
 
     LaunchedEffect(Unit) { vm.messages.collect { messenger.show(it) } }
@@ -223,6 +242,57 @@ fun SettingsScreen() {
             ) { dialog = SettingsDialog.BUDGET }
         }
 
+        // ---- Smart features ----
+        GroupTitle("Smart features")
+        SettingsCard(padded = false) {
+            SwitchRow(
+                Icons.Rounded.Sms,
+                "Add bank SMS automatically",
+                if (s.smsAuto && smsReceivable) "On · card, bank and UPI messages become entries" else "Spend by card or UPI and it's logged for you",
+                checked = s.smsAuto && smsReceivable,
+                onCheckedChange = { on ->
+                    if (!on) vm.setSmsAuto(false) else dialog = SettingsDialog.SMS_INFO
+                },
+            )
+            if (smsReadable) {
+                SettingRow(
+                    Icons.Rounded.MarkEmailUnread,
+                    "Import bank SMS from the last 30 days",
+                    "Adds payments you haven't logged yet; skips ones already added",
+                    enabled = !busy,
+                ) { vm.importSms() }
+            }
+            SettingRow(Icons.Rounded.Mic, "Voice assistant", "Say \u201ccoffee 15\u201d or ask \u201chow much did I spend this week?\u201d") {
+                assistant.listen()
+            }
+            SwitchRow(
+                Icons.Rounded.RecordVoiceOver,
+                "Speak answers aloud",
+                "The assistant reads its reply after you speak",
+                checked = s.speakReplies,
+                onCheckedChange = vm::setSpeakReplies,
+            )
+            SwitchRow(
+                Icons.Rounded.Insights,
+                "Weekly summary",
+                "Sunday 7 PM: your spending, tasks done and streak",
+                checked = s.weeklySummary,
+                onCheckedChange = { on ->
+                    if (on && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsOn) {
+                        notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    vm.setWeeklySummary(on)
+                },
+            )
+            SwitchRow(
+                Icons.Rounded.NotificationImportant,
+                "Budget alerts",
+                if (s.budgetCents > 0) "A heads-up at 80% and 100% of your monthly budget" else "Set a monthly budget to get alerts",
+                checked = s.budgetAlerts,
+                onCheckedChange = vm::setBudgetAlerts,
+            )
+        }
+
         // ---- Reminders ----
         GroupTitle("Reminders")
         SettingsCard(padded = false) {
@@ -275,7 +345,7 @@ fun SettingsScreen() {
                 SettingRow(
                     Icons.Rounded.BatteryAlert,
                     "Don't let battery saver delay reminders",
-                    "Set Daily Tracker to \"Unrestricted\" / \"Don't optimise\" in battery settings",
+                    "Set Daysum to \"Unrestricted\" / \"Don't optimise\" in battery settings",
                     tint = Tracker.colors.warning,
                 ) {
                     runCatching {
@@ -345,7 +415,7 @@ fun SettingsScreen() {
                 SettingRow(
                     Icons.Rounded.PhonelinkSetup,
                     "Home-screen widget",
-                    "Long-press your home screen → Widgets → Daily Tracker",
+                    "Long-press your home screen → Widgets → Daysum",
                     onClick = null,
                 )
             }
@@ -446,7 +516,7 @@ fun SettingsScreen() {
             ) { runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) } }
         }
         Text(
-            "Daily Tracker ${BuildConfig.VERSION_NAME} · Everything stays on your phone",
+            "Daysum ${BuildConfig.VERSION_NAME} · Your day, summed up · Everything stays on your phone",
             style = MaterialTheme.typography.bodySmall,
             color = Tracker.colors.faint,
             textAlign = TextAlign.Center,
@@ -528,6 +598,34 @@ fun SettingsScreen() {
             onConfirm = {
                 dialog = SettingsDialog.NONE
                 vm.eraseAll()
+            },
+        )
+        SettingsDialog.SMS_INFO -> AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Add bank SMS automatically?") },
+            text = {
+                Text(
+                    "Daysum will read new SMS on this phone and keep only bank, card and UPI payment messages " +
+                        "(amount, shop, card or UPI). OTPs, offers and personal messages are ignored and never saved.\n\n" +
+                        "Nothing is uploaded — Daysum has no internet access. You can turn this off any time.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = SettingsDialog.NONE
+                    smsPermission.launch(arrayOf(android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.READ_SMS))
+                }) { Text("Allow SMS access") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Not now") } },
+        )
+        SettingsDialog.SMS_IMPORT -> ConfirmDialog(
+            title = "Import recent bank SMS?",
+            message = "Add payments from the last 30 days that aren't in your Daybook yet. You can edit or delete any of them.",
+            confirmLabel = "Import",
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onConfirm = {
+                dialog = SettingsDialog.NONE
+                vm.importSms()
             },
         )
         SettingsDialog.NONE -> Unit

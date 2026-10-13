@@ -10,6 +10,8 @@ import com.allenpeter.dailytracker.domain.Categories
 import com.allenpeter.dailytracker.domain.Category
 import com.allenpeter.dailytracker.domain.Dates
 import com.allenpeter.dailytracker.domain.Insights
+import com.allenpeter.dailytracker.domain.MonthTotal
+import com.allenpeter.dailytracker.domain.MonthlyTrend
 import com.allenpeter.dailytracker.domain.Period
 import com.allenpeter.dailytracker.domain.Totals
 import com.allenpeter.dailytracker.domain.TxType
@@ -45,6 +47,8 @@ data class DaybookUiState(
     val days: List<TxDay> = emptyList(),
     val count: Int = 0,
     val insight: MonthInsight = MonthInsight(null, null, 0, 0),
+    /** Last 6 months, oldest first, for the trend chart. */
+    val trend: List<MonthTotal> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -74,12 +78,18 @@ class DaybookViewModel(
             }
         }
 
+    private val trend = today.flatMapLatest { d ->
+        repository.txBetween(d.minusMonths(5).withDayOfMonth(1).toEpochDay()..d.toEpochDay())
+            .map { list -> MonthlyTrend.of(list, d, 6, { it.epochDay }, { TxType.fromName(it.type) }, { it.amountCents }) }
+    }
+
     val state: StateFlow<DaybookUiState> = combine(
         settingsRepository.settings,
         periodItems,
         month,
         today,
-    ) { settings, items, insight, day ->
+        trend,
+    ) { settings, items, insight, day, months ->
         DaybookUiState(
             loading = false,
             currencyCode = settings.currencyCode,
@@ -99,6 +109,7 @@ class DaybookViewModel(
                 .sortedByDescending { it.day },
             count = items.size,
             insight = insight,
+            trend = months,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaybookUiState())
 

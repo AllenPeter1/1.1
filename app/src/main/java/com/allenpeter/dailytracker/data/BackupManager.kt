@@ -76,6 +76,9 @@ class BackupManager(
                         put("remindAt", t.remindAt ?: JSONObject.NULL)
                         put("repeat", t.repeatRule)
                         put("important", t.important)
+                        put("notes", t.notes ?: JSONObject.NULL)
+                        put("checklist", t.checklist ?: JSONObject.NULL)
+                        put("list", t.listName ?: JSONObject.NULL)
                     })
                 }
             })
@@ -92,6 +95,8 @@ class BackupManager(
                         put("payment", t.payment)
                         put("repeat", t.repeatRule)
                         put("repeatNext", t.repeatNext ?: JSONObject.NULL)
+                        put("source", t.source ?: JSONObject.NULL)
+                        put("externalId", t.externalId ?: JSONObject.NULL)
                     })
                 }
             })
@@ -107,8 +112,8 @@ class BackupManager(
     suspend fun restore(uri: Uri): Int = withContext(Dispatchers.IO) {
         val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() }
             ?: throw BackupException("Couldn't open the selected file.")
-        val root = runCatching { JSONObject(text) }.getOrElse { throw BackupException("This isn't a Daily Tracker backup file.") }
-        if (root.optString("app") != APP_ID) throw BackupException("This isn't a Daily Tracker backup file.")
+        val root = runCatching { JSONObject(text) }.getOrElse { throw BackupException("This isn't a Daysum backup file.") }
+        if (root.optString("app") != APP_ID) throw BackupException("This isn't a Daysum backup file.")
         if (root.optInt("formatVersion", 0) > FORMAT_VERSION) {
             throw BackupException("This backup was made by a newer version of the app. Update the app and try again.")
         }
@@ -125,6 +130,9 @@ class BackupManager(
                         remindAt = if (o.isNull("remindAt")) null else o.optLong("remindAt"),
                         repeatRule = Repeat.fromName(o.optString("repeat")).name,
                         important = o.optBoolean("important", false),
+                        notes = o.optStringOrNull("notes"),
+                        checklist = o.optStringOrNull("checklist"),
+                        listName = o.optStringOrNull("list"),
                     )
                 }
             } ?: emptyList()
@@ -142,6 +150,8 @@ class BackupManager(
                         payment = Payment.fromName(o.optString("payment")).name,
                         repeatRule = Repeat.fromName(o.optString("repeat")).name,
                         repeatNext = if (o.isNull("repeatNext")) null else o.optLong("repeatNext"),
+                        source = o.optStringOrNull("source"),
+                        externalId = o.optStringOrNull("externalId"),
                     )
                 }
             } ?: emptyList()
@@ -175,9 +185,12 @@ class BackupManager(
 
     companion object {
         const val APP_ID = "daily-tracker"
-        /** 2 = version 1.1 (reminders, repeats, payment, budget). Older files still restore. */
-        const val FORMAT_VERSION = 2
+        /** 3 = version 1.3 (task notes/checklists/lists, SMS entries). Older files still restore. */
+        const val FORMAT_VERSION = 3
     }
 }
 
 class BackupException(message: String) : Exception(message)
+
+private fun JSONObject.optStringOrNull(key: String): String? =
+    if (!has(key) || isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }

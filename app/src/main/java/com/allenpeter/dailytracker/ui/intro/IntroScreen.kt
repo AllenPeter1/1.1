@@ -79,10 +79,10 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val TITLE = "Daily Tracker"
+private const val TITLE = "Daysum"
 
 /**
- * Opening animation: the logo pops in and each letter of "Daily Tracker" drops into place.
+ * Opening animation: the logo pops in and each letter of "Daysum" drops into place.
  * First run: then a "Get started" button and a short setup page. Later launches: a quick
  * version that moves on by itself.
  */
@@ -218,7 +218,7 @@ private fun Splash(brand: Color, quick: Boolean, onContinue: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                "Tasks · Calendar · Money",
+                "Your day, summed up",
                 color = Color.White.copy(alpha = 0.85f),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.graphicsLayer {
@@ -318,7 +318,7 @@ private fun Setup(defaultCurrency: String, onFinished: (String, Long) -> Unit) {
             Feature(Icons.Rounded.Savings, "A Daybook with budget and insights")
         }
         PrimaryButton(
-            text = "Start using Daily Tracker",
+            text = "Start using Daysum",
             onClick = { onFinished(currency, budget) },
             modifier = Modifier.padding(vertical = 16.dp),
         )

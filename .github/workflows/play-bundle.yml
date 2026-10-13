@@ -52,7 +52,7 @@ jobs:
         run: |
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           mkdir -p out
-          cp app/build/outputs/bundle/release/app-release.aab "out/DailyTracker-${VERSION}-build${{ github.run_number }}.aab"
+          cp app/build/outputs/bundle/release/app-release.aab "out/Daysum-${VERSION}-build${{ github.run_number }}.aab"
 
       - uses: actions/upload-artifact@v4
         with:

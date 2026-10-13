@@ -336,3 +336,148 @@ class AutoBackupPlanTest {
         assertEquals(BackupFrequency.WEEKLY, BackupFrequency.fromName("WEEKLY"))
     }
 }
+
+class SmartInputTest {
+    // Tuesday 13 Oct 2026, 09:00
+    private val today = LocalDate.of(2026, 10, 13)
+    private val now = java.time.LocalTime.of(9, 0)
+    private fun p(s: String) = SmartInput.parse(s, today, now)
+    private fun money(s: String) = p(s) as SmartResult.AddMoney
+    private fun task(s: String) = p(s) as SmartResult.AddTask
+
+    @Test fun simpleExpenses() {
+        money("coffee 15").let {
+            assertEquals(TxType.EXPENSE, it.type); assertEquals(1500, it.amountCents)
+            assertEquals("Food & Dining", it.category); assertEquals("Coffee", it.note); assertEquals(today, it.day)
+        }
+        money("lunch 32 card").let { assertEquals(3200, it.amountCents); assertEquals(Payment.CARD, it.payment); assertEquals("Lunch", it.note) }
+        money("uber 25.50").let { assertEquals("Transport", it.category); assertEquals(2550, it.amountCents) }
+        money("spent 45 on groceries at carrefour").let { assertEquals("Groceries", it.category); assertEquals("Groceries at carrefour", it.note) }
+        money("AED 1,250 rent").let { assertEquals(125000, it.amountCents); assertEquals("Rent & Housing", it.category) }
+        money("₹500 petrol by upi").let { assertEquals(50000, it.amountCents); assertEquals(Payment.WALLET, it.payment) }
+        money("taxi 30 yesterday").let { assertEquals(today.minusDays(1), it.day) }
+        money("paid dewa 420 cash").let { assertEquals("Utilities", it.category); assertEquals(Payment.CASH, it.payment) }
+        money("netflix 39 monthly").let { assertEquals(Repeat.MONTHLY, it.repeat); assertEquals("Subscriptions", it.category) }
+        money("5k shopping").let { assertEquals(500000, it.amountCents) }
+    }
+
+    @Test fun income() {
+        money("salary 12000").let { assertEquals(TxType.INCOME, it.type); assertEquals("Salary", it.category); assertEquals(1200000, it.amountCents) }
+        money("received 500 from client").let { assertEquals(TxType.INCOME, it.type); assertEquals("Freelance", it.category) }
+        money("refund 80 noon").let { assertEquals(TxType.INCOME, it.type); assertEquals("Refund", it.category) }
+    }
+
+    @Test fun tasks() {
+        task("call bank tomorrow 10am").let {
+            assertEquals("Call bank", it.text); assertEquals(today.plusDays(1), it.day); assertEquals(java.time.LocalTime.of(10, 0), it.time)
+        }
+        task("buy milk").let { assertEquals("Buy milk", it.text); assertNull(it.day) }
+        task("buy milk 2").let { assertEquals("Buy milk 2", it.text) }
+        task("remind me to pay rent 2000 tomorrow").let { assertEquals("Pay rent 2000", it.text); assertEquals(today.plusDays(1), it.day) }
+        task("meeting with ali at 5").let { assertEquals("Meeting with ali", it.text); assertEquals(java.time.LocalTime.of(17, 0), it.time); assertEquals(today, it.day) }
+        task("dentist on 20th").let { assertEquals(LocalDate.of(2026, 10, 20), it.day) }
+        task("pay rent every month on the 1st").let {
+            assertEquals(Repeat.MONTHLY, it.repeat); assertEquals(LocalDate.of(2026, 11, 1), it.day); assertEquals("Pay rent", it.text)
+        }
+        task("gym every weekday 6pm #health !").let {
+            assertEquals(Repeat.WEEKDAYS, it.repeat); assertEquals("Health", it.list); assertTrue(it.important)
+            assertEquals(java.time.LocalTime.of(18, 0), it.time); assertEquals("Gym", it.text)
+        }
+        task("team call friday 3:30pm").let { assertEquals(LocalDate.of(2026, 10, 16), it.day); assertEquals(java.time.LocalTime.of(15, 30), it.time) }
+        task("submit report next monday").let { assertEquals(LocalDate.of(2026, 10, 19), it.day) }
+        task("water plants every sunday").let { assertEquals(Repeat.WEEKLY, it.repeat); assertEquals(LocalDate.of(2026, 10, 18), it.day) }
+        task("renew visa on 25 dec").let { assertEquals(LocalDate.of(2026, 12, 25), it.day) }
+        task("take medicine in 30 minutes").let { assertEquals(java.time.LocalTime.of(9, 30), it.time); assertEquals(today, it.day) }
+        task("pick up kids at 7:45").let { assertEquals(java.time.LocalTime.of(7, 45), it.time); assertEquals(today.plusDays(1), it.day) }
+    }
+
+    @Test fun questions() {
+        assertEquals(Question.Spent(AskPeriod.WEEK, null), (p("How much did I spend this week?") as SmartResult.Ask).question)
+        assertEquals(Question.Spent(AskPeriod.MONTH, "Food & Dining"), (p("how much did i spend on food this month") as SmartResult.Ask).question)
+        assertEquals(Question.Balance, (p("what's my balance") as SmartResult.Ask).question)
+        assertEquals(Question.Tasks(today.plusDays(1)), (p("what are my tasks tomorrow") as SmartResult.Ask).question)
+        assertEquals(Question.BudgetLeft, (p("how much budget is left") as SmartResult.Ask).question)
+        assertEquals(Question.Earned(AskPeriod.MONTH), (p("how much did I earn") as SmartResult.Ask).question)
+        assertEquals(SmartResult.Empty, p("   "))
+    }
+
+    @Test fun periods() {
+        assertEquals(LocalDate.of(2026, 10, 12).toEpochDay()..today.toEpochDay(), AskPeriod.WEEK.range(today))
+        assertEquals(LocalDate.of(2026, 9, 1).toEpochDay()..LocalDate.of(2026, 9, 30).toEpochDay(), AskPeriod.LAST_MONTH.range(today))
+    }
+}
+
+class BankSmsTest {
+    @Test fun uaeCard() {
+        val t = BankSms.parse("Your Cr Card XX1234 was used for AED 45.50 at CARREFOUR MOE on 13/10/2026. Avl Cr Lmt AED 9,000.00")!!
+        assertEquals(TxType.EXPENSE, t.type); assertEquals(4550, t.amountCents); assertEquals("AED", t.currency)
+        assertEquals("Carrefour Moe", t.merchant); assertEquals(Payment.CARD, t.payment); assertEquals("Groceries", t.category)
+    }
+
+    @Test fun indiaUpi() {
+        val t = BankSms.parse("Rs.250.00 debited from A/c XX5678 on 13-10-26 to VPA swiggy@icici (UPI Ref No 123456). Not you? Call 1800")!!
+        assertEquals(25000, t.amountCents); assertEquals("INR", t.currency); assertEquals(Payment.WALLET, t.payment)
+        assertEquals("Swiggy", t.merchant.orEmpty().replaceFirstChar { it.uppercase() }); assertEquals("Food & Dining", t.category)
+    }
+
+    @Test fun salaryCredit() {
+        val t = BankSms.parse("AED 12,000.00 has been credited to your account XXX123 on 28-Oct. Info: SALARY. Avl Bal AED 15,230.10")!!
+        assertEquals(TxType.INCOME, t.type); assertEquals(1200000, t.amountCents); assertEquals("Salary", t.category)
+    }
+
+    @Test fun balanceFirstIsSkipped() {
+        val t = BankSms.parse("Avl Bal INR 5,000.00. INR 120.00 spent on your card XX11 at UBER INDIA on 12-10")!!
+        assertEquals(12000, t.amountCents); assertEquals("Transport", t.category)
+    }
+
+    @Test fun ignored() {
+        assertNull(BankSms.parse("123456 is your OTP for a transaction of AED 50 at Amazon. Do not share."))
+        assertNull(BankSms.parse("Your card payment of AED 30 at NOON was declined due to insufficient balance"))
+        assertNull(BankSms.parse("Get 20% cashback up to AED 100 on dining this weekend! Apply now"))
+        assertNull(BankSms.parse("Your credit card statement is ready. Minimum amount due AED 500.00, due date 05-Nov"))
+        assertNull(BankSms.parse("Hi, see you at 5 at the cafe"))
+    }
+
+    @Test fun fingerprintStable() {
+        assertEquals(BankSms.fingerprint("HDFCBK", "x", 120_000), BankSms.fingerprint("hdfcbk", "x ", 150_000))
+    }
+}
+
+class ChecklistStreakTrendTest {
+    @Test fun checklist() {
+        val items = listOf(Checklist.Item("Milk", true), Checklist.Item("Eggs", false), Checklist.Item(" ", false))
+        val raw = Checklist.encode(items)
+        assertEquals("1|Milk\n0|Eggs", raw)
+        assertEquals(2, Checklist.parse(raw).size)
+        assertEquals("1/2", Checklist.progress(raw))
+        assertNull(Checklist.progress(null))
+        assertNull(Checklist.encode(emptyList()))
+    }
+
+    @Test fun streak() {
+        var s = Streak.NONE
+        s = s.mark(100); assertEquals(1, s.current)
+        s = s.mark(100); assertEquals(1, s.current)
+        s = s.mark(101); s = s.mark(102); assertEquals(3, s.current); assertEquals(3, s.best)
+        assertEquals(3, s.shownOn(103)); assertEquals(0, s.shownOn(104))
+        s = s.mark(105); assertEquals(1, s.current); assertEquals(3, s.best)
+    }
+
+    @Test fun trend() {
+        val today = LocalDate.of(2026, 10, 13)
+        data class E(val d: LocalDate, val t: TxType, val a: Long)
+        val items = listOf(E(LocalDate.of(2026, 10, 2), TxType.EXPENSE, 100), E(LocalDate.of(2026, 9, 2), TxType.EXPENSE, 300),
+            E(LocalDate.of(2026, 9, 28), TxType.INCOME, 1000), E(LocalDate.of(2026, 8, 3), TxType.EXPENSE, 100))
+        val m = MonthlyTrend.of(items, today, 3, { it.d.toEpochDay() }, { it.t }, { it.a })
+        assertEquals(3, m.size); assertEquals(java.time.YearMonth.of(2026, 8), m[0].month)
+        assertEquals(300, m[1].expenseCents); assertEquals(1000, m[1].incomeCents); assertEquals(100, m[2].expenseCents)
+        assertEquals(200L, MonthlyTrend.averageSpend(m))
+    }
+
+    @Test fun weekly() {
+        val f: (Long) -> String = { "AED " + Money.plain(it) }
+        assertEquals("You spent AED 80.00 — 20% less than last week. 3 tasks done. 4-day streak — keep it going!",
+            WeeklySummary.text(8000, 10000, 3, 4, f))
+        assertEquals("No spending logged this week.", WeeklySummary.text(0, 100, 0, 1, f))
+    }
+}

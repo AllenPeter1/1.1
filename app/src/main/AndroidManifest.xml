@@ -15,6 +15,22 @@
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Short vibrations when adding, saving, ticking and deleting (can be turned off in Settings). -->
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Optional, off by default: add money automatically from bank / card / UPI SMS.
+         Asked for only when the user turns it on in Settings. Read on the phone; never uploaded. -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <!-- The phone has SMS on most devices but not all (tablets): don't hide the app from them. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
+    <!-- Voice input and spoken answers use the phone's own speech services. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
 
     <application
         android:name=".DailyTrackerApp"
@@ -39,7 +55,22 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Share a bank SMS or any text to Daysum to turn it into an entry or task. -->
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".data.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".reminders.ReminderReceiver"

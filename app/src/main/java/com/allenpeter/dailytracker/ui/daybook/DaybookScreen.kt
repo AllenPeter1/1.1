@@ -1,6 +1,15 @@
 package com.allenpeter.dailytracker.ui.daybook
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.contentDescription
+import com.allenpeter.dailytracker.domain.MonthTotal
+import com.allenpeter.dailytracker.domain.MonthlyTrend
+import java.time.format.TextStyle
+import java.util.Locale
 import androidx.compose.foundation.layout.Box
 import com.allenpeter.dailytracker.domain.NetSummary
 import com.allenpeter.dailytracker.ui.components.DonutChart
@@ -124,6 +133,10 @@ fun DaybookScreen(
                     down = (insight.compare ?: "").contains("less"),
                 )
             }
+        }
+
+        if (state.trend.any { it.expenseCents > 0 || it.incomeCents > 0 }) {
+            item(key = "trend") { TrendCard(state.trend, state.currencyCode) }
         }
 
         if (!state.loading && state.count == 0) {
@@ -280,6 +293,84 @@ private fun BudgetCard(insight: MonthInsight, currency: String, onEdit: () -> Un
                 color = if (b.level == BudgetLevel.OK) MaterialTheme.colorScheme.onSurfaceVariant else color,
             )
         }
+    }
+}
+
+/** Money in and out for the last 6 months, side by side; this month highlighted. */
+@Composable
+private fun TrendCard(months: List<MonthTotal>, currency: String) {
+    val c = Tracker.colors
+    val max = months.maxOf { maxOf(it.incomeCents, it.expenseCents) }.coerceAtLeast(1)
+    val avg = MonthlyTrend.averageSpend(months)
+    val current = months.last()
+    val inColor = c.income
+    val outColor = c.expense
+    val track = c.card2
+    AppCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Last 6 months", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            LegendDot(inColor, "In")
+            Spacer(Modifier.width(12.dp))
+            LegendDot(outColor, "Out")
+        }
+        Spacer(Modifier.height(14.dp))
+        val summary = months.joinToString("; ") {
+            "${it.month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())}: in ${Money.format(it.incomeCents, currency)}, out ${Money.format(it.expenseCents, currency)}"
+        }
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .height(120.dp)
+                .semantics { contentDescription = summary },
+        ) {
+            val slot = size.width / months.size
+            val barW = (slot * 0.26f).coerceAtMost(14.dp.toPx())
+            val gap = 3.dp.toPx()
+            val r = CornerRadius(barW / 2, barW / 2)
+            months.forEachIndexed { i, m ->
+                val cx = slot * i + slot / 2
+                fun bar(x: Float, cents: Long, color: androidx.compose.ui.graphics.Color) {
+                    drawRoundRect(track, Offset(x, 0f), Size(barW, size.height), r)
+                    val h = (cents.toFloat() / max) * size.height
+                    if (h > 0f) drawRoundRect(color, Offset(x, size.height - h), Size(barW, h), r)
+                }
+                val alpha = if (i == months.lastIndex) 1f else 0.55f
+                bar(cx - barW - gap / 2, m.incomeCents, inColor.copy(alpha = alpha))
+                bar(cx + gap / 2, m.expenseCents, outColor.copy(alpha = alpha))
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth()) {
+            months.forEachIndexed { i, m ->
+                Text(
+                    m.month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (i == months.lastIndex) MaterialTheme.colorScheme.onSurface else c.faint,
+                    fontWeight = if (i == months.lastIndex) FontWeight.Bold else FontWeight.Normal,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (avg != null) {
+            Spacer(Modifier.height(10.dp))
+            val diff = current.expenseCents - avg
+            Text(
+                "You usually spend ${Money.format(avg, currency)} a month. " +
+                    if (diff <= 0) "This month is ${Money.format(-diff, currency)} under that so far." else "This month is already ${Money.format(diff, currency)} over.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendDot(color: androidx.compose.ui.graphics.Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -78,6 +78,26 @@ class ReminderScheduler(private val context: Context) : ReminderSink {
         setAlarm(ReminderTimes.toMillis(next), pi)
     }
 
+    /** Arms (or cancels) the Sunday 7 PM summary. */
+    fun scheduleWeekly(settings: AppSettings) {
+        val pi = PendingIntent.getBroadcast(
+            context,
+            WEEKLY_REQUEST,
+            Intent(context, ReminderReceiver::class.java).setAction(ReminderReceiver.ACTION_WEEKLY),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (!settings.weeklySummary) {
+            alarms?.cancel(pi)
+            return
+        }
+        val now = LocalDateTime.now()
+        var next = now.toLocalDate()
+            .with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
+            .atTime(19, 0)
+        if (!next.isAfter(now)) next = next.plusWeeks(1)
+        setAlarm(ReminderTimes.toMillis(next), pi)
+    }
+
     @SuppressLint("ScheduleExactAlarm", "MissingPermission") // canUseExactTiming() is checked first
     private fun setAlarm(atMillis: Long, pi: PendingIntent, alarmClock: Boolean = false) {
         val am = alarms ?: return
@@ -125,5 +145,6 @@ class ReminderScheduler(private val context: Context) : ReminderSink {
         private const val CHECK_IN_REQUEST = Int.MAX_VALUE - 1
         private const val TEST_REQUEST = Int.MAX_VALUE - 3
         private const val OPEN_APP_REQUEST = Int.MAX_VALUE - 4
+        private const val WEEKLY_REQUEST = Int.MAX_VALUE - 8
     }
 }

@@ -144,6 +144,8 @@ class EntryViewModel(
                 payment = s.payment.name,
                 repeatRule = s.repeat.name,
                 repeatNext = base?.repeatNext,
+                source = base?.source,
+                externalId = base?.externalId,
             )
             repository.saveTx(entity)
             val amount = Money.format(entity.amountCents, s.currencyCode)

@@ -33,6 +33,12 @@ data class TaskEntity(
     @ColumnInfo(defaultValue = "NONE") val repeatRule: String = "NONE",
     /** Starred tasks are listed first and get a flag. */
     @ColumnInfo(defaultValue = "0") val important: Boolean = false,
+    /** Free-text notes. (Added in DB version 3; null = none.) */
+    val notes: String? = null,
+    /** Sub-tasks, encoded by domain/Checklist ("1|done item\n0|open item"). */
+    val checklist: String? = null,
+    /** List / tag name such as "Work" or "Home"; null = no list. */
+    val listName: String? = null,
 )
 
 @Entity(tableName = "transactions", indices = [Index("epochDay")])
@@ -53,6 +59,10 @@ data class TxEntity(
     @ColumnInfo(defaultValue = "NONE") val repeatRule: String = "NONE",
     /** Epoch day the next automatic copy is due; null when not repeating. */
     val repeatNext: Long? = null,
+    /** Where the entry came from: null = typed by hand, "SMS", "VOICE" or "QUICK". (DB version 3.) */
+    val source: String? = null,
+    /** Fingerprint of the bank SMS it was read from, so the same SMS is never added twice. */
+    val externalId: String? = null,
 )
 
 @Dao
@@ -69,7 +79,7 @@ interface TaskDao {
     @Query("SELECT * FROM tasks WHERE epochDay BETWEEN :fromDay AND :toDay ORDER BY done, important DESC, createdAt")
     fun observeBetween(fromDay: Long, toDay: Long): Flow<List<TaskEntity>>
 
-    @Query("SELECT * FROM tasks WHERE text LIKE '%' || :q || '%' ORDER BY done, epochDay DESC LIMIT 100")
+    @Query("SELECT * FROM tasks WHERE text LIKE '%' || :q || '%' OR notes LIKE '%' || :q || '%' OR listName LIKE '%' || :q || '%' ORDER BY done, epochDay DESC LIMIT 100")
     fun search(q: String): Flow<List<TaskEntity>>
 
     @Query("SELECT * FROM tasks WHERE id = :id")
@@ -93,6 +103,15 @@ interface TaskDao {
 
     @Query("SELECT * FROM tasks ORDER BY createdAt")
     suspend fun getAll(): List<TaskEntity>
+
+    @Query("SELECT * FROM tasks WHERE epochDay = :day OR (:includeOpenPast AND done = 0 AND (epochDay IS NULL OR epochDay < :day)) ORDER BY done, important DESC, createdAt")
+    suspend fun onDay(day: Long, includeOpenPast: Boolean): List<TaskEntity>
+
+    @Query("SELECT COUNT(*) FROM tasks WHERE done = 1 AND epochDay BETWEEN :fromDay AND :toDay")
+    suspend fun doneBetween(fromDay: Long, toDay: Long): Int
+
+    @Query("SELECT DISTINCT listName FROM tasks WHERE listName IS NOT NULL AND listName != '' ORDER BY listName")
+    fun observeLists(): Flow<List<String>>
 
     @Insert
     suspend fun insert(task: TaskEntity): Long
@@ -121,6 +140,18 @@ interface TxDao {
 
     @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun spent(fromDay: Long, toDay: Long): Long
+
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND category = :category AND epochDay BETWEEN :fromDay AND :toDay")
+    suspend fun spentIn(category: String, fromDay: Long, toDay: Long): Long
+
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND epochDay BETWEEN :fromDay AND :toDay")
+    suspend fun earned(fromDay: Long, toDay: Long): Long
+
+    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions")
+    suspend fun balanceOnce(): Long
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE externalId = :externalId")
+    suspend fun countExternal(externalId: String): Int
 
     /** All-time balance: income minus expenses. */
     @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions")
@@ -182,7 +213,18 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [TaskEntity::class, TxEntity::class], version = 2, exportSchema = true)
+/** Version 2 → 3: task notes, checklist and list; where an entry came from (SMS, voice …). */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN notes TEXT")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN checklist TEXT")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN listName TEXT")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN source TEXT")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN externalId TEXT")
+    }
+}
+
+@Database(entities = [TaskEntity::class, TxEntity::class], version = 3, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
     abstract fun txDao(): TxDao
@@ -191,7 +233,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "daily_tracker.db")
                 // Never use destructive migration: it would wipe people's data. Add a Migration for each new version.
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

@@ -33,6 +33,12 @@ data class HomeUiState(
     val spentToday: Long = 0,
     val budget: BudgetStatus? = null,
     val counts: Map<TaskTab, Int> = emptyMap(),
+    /** Lists used by tasks ("Work", "Home" …) for the filter chips; empty hides the row. */
+    val lists: List<String> = emptyList(),
+    /** Selected list filter; null = all tasks. */
+    val list: String? = null,
+    /** Days in a row with something done. */
+    val streak: Int = 0,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,6 +48,8 @@ class TasksViewModel(
 ) : ViewModel() {
 
     private val tab = MutableStateFlow(TaskTab.TODAY)
+    private val listFilter = MutableStateFlow<String?>(null)
+    private val filters = combine(tab, listFilter, repository.taskLists()) { t, l, all -> Triple(t, l?.takeIf { it in all }, all) }
     private val today = MutableStateFlow(LocalDate.now())
 
     // The encouragement line only changes when the tier changes, so it doesn't flicker.
@@ -58,11 +66,12 @@ class TasksViewModel(
 
     val state: StateFlow<HomeUiState> = combine(
         repository.allTasks(),
-        tab,
+        filters,
         today,
         money,
         settingsRepository.settings,
-    ) { all, t, day, (spentDay, spentMonth), settings ->
+    ) { everything, (t, selectedList, lists), day, (spentDay, spentMonth), settings ->
+        val all = if (selectedList == null) everything else everything.filter { it.listName == selectedList }
         val e = day.toEpochDay()
         fun inToday(task: TaskEntity): Boolean {
             val d = task.epochDay
@@ -71,7 +80,7 @@ class TasksViewModel(
         val todayList = all.filter(::inToday)
         val upcoming = all.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
         val done = all.filter { it.done }.sortedByDescending { it.epochDay ?: Long.MIN_VALUE }
-        val dueToday = all.filter { it.epochDay == e }
+        val dueToday = everything.filter { it.epochDay == e }
         val doneToday = dueToday.count { it.done }
         val tier = Motivation.tier(doneToday, dueToday.size)
         if (tier != lastTier) {
@@ -89,11 +98,14 @@ class TasksViewModel(
             },
             todayDone = doneToday,
             todayTotal = dueToday.size,
-            overdue = all.count { !it.done && it.epochDay != null && it.epochDay < e },
+            overdue = everything.count { !it.done && it.epochDay != null && it.epochDay < e },
             message = lastMessage,
             currencyCode = settings.currencyCode,
             spentToday = spentDay,
             budget = BudgetStatus.of(settings.budgetCents, spentMonth, day),
+            lists = lists,
+            list = selectedList,
+            streak = settings.streak.shownOn(day.toEpochDay()),
             counts = mapOf(
                 TaskTab.TODAY to todayList.count { !it.done },
                 TaskTab.UPCOMING to upcoming.size,
@@ -108,6 +120,10 @@ class TasksViewModel(
 
     fun setTab(t: TaskTab) {
         tab.value = t
+    }
+
+    fun setList(name: String?) {
+        listFilter.value = name
     }
 
     fun quickAdd(text: String) {

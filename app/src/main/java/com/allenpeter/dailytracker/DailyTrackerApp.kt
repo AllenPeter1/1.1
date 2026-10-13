@@ -6,7 +6,15 @@ import android.content.Intent
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.allenpeter.dailytracker.data.ActivityHooks
+import com.allenpeter.dailytracker.data.Assistant
 import com.allenpeter.dailytracker.data.AutoBackup
+import com.allenpeter.dailytracker.data.SmsCapture
+import com.allenpeter.dailytracker.data.db.TxEntity
+import com.allenpeter.dailytracker.domain.BudgetLevel
+import com.allenpeter.dailytracker.domain.BudgetStatus
+import com.allenpeter.dailytracker.domain.Money
+import com.allenpeter.dailytracker.domain.TxType
 import com.allenpeter.dailytracker.data.BackupManager
 import com.allenpeter.dailytracker.data.SettingsRepository
 import com.allenpeter.dailytracker.data.TrackerRepository
@@ -30,7 +38,46 @@ class AppContainer(private val context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val database: AppDatabase by lazy { AppDatabase.build(context) }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(context) }
-    val repository: TrackerRepository by lazy { TrackerRepository(database, reminderScheduler) }
+    val repository: TrackerRepository by lazy { TrackerRepository(database, reminderScheduler, hooks) }
+    val assistant: Assistant by lazy { Assistant(repository, settingsRepository) }
+    val smsCapture: SmsCapture by lazy { SmsCapture(context, repository, settingsRepository) }
+
+    /** Streak on every add/tick; budget alerts at 80% and 100% of the monthly budget. */
+    private val hooks = object : ActivityHooks {
+        override suspend fun onTaskActivity() {
+            settingsRepository.markActive(LocalDate.now().toEpochDay())
+        }
+
+        override suspend fun onMoneyActivity(tx: TxEntity) {
+            val today = LocalDate.now()
+            settingsRepository.markActive(today.toEpochDay())
+            if (TxType.fromName(tx.type) != TxType.EXPENSE) return
+            val s = settingsRepository.current()
+            if (!s.budgetAlerts) return
+            val spent = repository.spentOnce(today.withDayOfMonth(1).toEpochDay()..today.toEpochDay())
+            val b = BudgetStatus.of(s.budgetCents, spent, today) ?: return
+            val month = "${today.year}-${today.monthValue}"
+            when (b.level) {
+                BudgetLevel.OVER -> if (settingsRepository.claimBudgetAlert("$month:100")) {
+                    Notifications.showBudgetAlert(
+                        context,
+                        "You've gone over this month's budget",
+                        "Spent ${Money.format(b.spentCents, s.currencyCode)} of ${Money.format(b.limitCents, s.currencyCode)}. " +
+                            "Small cuts for the rest of the month will help.",
+                    )
+                }
+                BudgetLevel.WARNING -> if (settingsRepository.claimBudgetAlert("$month:80")) {
+                    Notifications.showBudgetAlert(
+                        context,
+                        "80% of your budget is used",
+                        "${Money.format(b.leftCents, s.currencyCode)} left for ${b.daysLeft} days — about " +
+                            "${Money.format(b.perDayCents, s.currencyCode)} a day.",
+                    )
+                }
+                BudgetLevel.OK -> Unit
+            }
+        }
+    }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository(context) }
     val backupManager: BackupManager by lazy {
         BackupManager(context.contentResolver, repository, settingsRepository)
@@ -41,6 +88,7 @@ class AppContainer(private val context: Context) {
     suspend fun rearmEverything() {
         repository.rescheduleAll()
         reminderScheduler.scheduleCheckIn(settingsRepository.current())
+        reminderScheduler.scheduleWeekly(settingsRepository.current())
         repository.materializeRepeats(LocalDate.now())
         TodayWidget.refresh(context)
     }
@@ -90,6 +138,7 @@ class DailyTrackerApp : Application() {
                 listOf(
                     shortcut("add_task", R.string.shortcut_task_short, R.string.shortcut_task_long, R.drawable.ic_shortcut_task, MainActivity.ACTION_ADD_TASK),
                     shortcut("add_entry", R.string.shortcut_add_short, R.string.shortcut_add_long, R.drawable.ic_shortcut_add, MainActivity.ACTION_ADD_ENTRY),
+                    shortcut("voice", R.string.shortcut_voice_short, R.string.shortcut_voice_long, R.drawable.ic_shortcut_voice, MainActivity.ACTION_VOICE),
                 ),
             )
         }

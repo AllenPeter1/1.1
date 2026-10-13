@@ -57,6 +57,29 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun setBudget(cents: Long) = act { settingsRepository.setBudget(cents) }
     fun setAppLock(on: Boolean) = act { settingsRepository.setAppLock(on) }
     fun setHaptics(on: Boolean) = act { settingsRepository.setHaptics(on) }
+    fun setSpeakReplies(on: Boolean) = act { settingsRepository.setSpeakReplies(on) }
+    fun setBudgetAlerts(on: Boolean) = act { settingsRepository.setBudgetAlerts(on) }
+    fun setWeeklySummary(on: Boolean) = act {
+        settingsRepository.setWeeklySummary(on)
+        c.reminderScheduler.scheduleWeekly(settingsRepository.current())
+    }
+
+    fun canReadSms(): Boolean = c.smsCapture.canRead()
+    fun canReceiveSms(): Boolean = c.smsCapture.canReceive()
+
+    fun setSmsAuto(on: Boolean) = act {
+        settingsRepository.setSmsAuto(on)
+        _messages.send(if (on) "Bank SMS will be added automatically" else "Automatic SMS entries are off")
+    }
+
+    fun importSms() = runFileTask {
+        val n = c.smsCapture.importRecent(30)
+        when (n) {
+            0 -> "No new bank SMS found in the last 30 days"
+            1 -> "Added 1 entry from your bank SMS"
+            else -> "Added $n entries from your bank SMS"
+        }
+    }
 
     fun setCheckIn(on: Boolean) = act {
         settingsRepository.setDailyCheckIn(on)

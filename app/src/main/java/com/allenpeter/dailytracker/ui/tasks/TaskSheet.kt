@@ -6,6 +6,15 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.text.style.TextDecoration
+import com.allenpeter.dailytracker.domain.Checklist
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -71,6 +80,10 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 const val MAX_TASK_LENGTH = 200
+const val MAX_NOTES_LENGTH = 2000
+
+/** Lists offered on every task, before the user's own. */
+val DEFAULT_LISTS = listOf("Personal", "Work", "Home", "Shopping")
 
 /**
  * Bottom sheet to create or edit a task: text, when it's due (Today / Tomorrow / a date / none),
@@ -84,6 +97,7 @@ fun TaskSheet(
     onDismiss: () -> Unit,
     onSave: (TaskEntity) -> Unit,
     onDelete: (() -> Unit)? = null,
+    knownLists: List<String> = emptyList(),
 ) {
     val context = LocalContext.current
     val today = remember { LocalDate.now() }
@@ -97,6 +111,12 @@ fun TaskSheet(
     }
     var repeat by rememberSaveable(key) { mutableStateOf(Repeat.fromName(initial?.repeatRule)) }
     var important by rememberSaveable(key) { mutableStateOf(initial?.important ?: false) }
+    var notes by rememberSaveable(key) { mutableStateOf(initial?.notes ?: "") }
+    /** Checklist kept encoded (one String) so it survives rotation. */
+    var checklistRaw by rememberSaveable(key) { mutableStateOf(initial?.checklist ?: "") }
+    var listName by rememberSaveable(key) { mutableStateOf(initial?.listName) }
+    var newStep by rememberSaveable(key) { mutableStateOf("") }
+    var newListOpen by rememberSaveable { mutableStateOf(false) }
     var picker by rememberSaveable { mutableStateOf(SheetPicker.NONE) }
     var notificationsBlocked by remember { mutableStateOf(false) }
 
@@ -136,6 +156,11 @@ fun TaskSheet(
                 remindAt = remindAt,
                 repeatRule = repeat.name,
                 important = important,
+                notes = notes.trim().ifBlank { null },
+                checklist = Checklist.encode(
+                    Checklist.parse(checklistRaw) + listOfNotNull(newStep.trim().takeIf { it.isNotEmpty() }?.let { Checklist.Item(it, false) }),
+                ),
+                listName = listName?.trim()?.ifBlank { null },
             ),
         )
     }
@@ -150,7 +175,8 @@ fun TaskSheet(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
                 .navigationBarsPadding()
-                .imePadding(),
+                .imePadding()
+                .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -215,9 +241,91 @@ fun TaskSheet(
                     icon = if (important) Icons.Rounded.Star else Icons.Rounded.StarBorder,
                 ) { important = !important }
             }
+            // ---- List ----
+            Text("List", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val all = (DEFAULT_LISTS + knownLists + listOfNotNull(listName)).distinctBy { it.lowercase() }
+                OptionChip("None", listName == null) { listName = null }
+                all.forEach { l ->
+                    OptionChip(l, listName.equals(l, ignoreCase = true), icon = Icons.AutoMirrored.Rounded.Label) {
+                        listName = if (listName.equals(l, ignoreCase = true)) null else l
+                    }
+                }
+                OptionChip("New list", false, icon = Icons.Rounded.Add) { newListOpen = true }
+            }
+
+            // ---- Checklist ----
+            val steps = Checklist.parse(checklistRaw)
+            Text(
+                if (steps.isEmpty()) "Checklist" else "Checklist · ${steps.count { it.done }}/${steps.size}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            steps.forEachIndexed { i, step ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        haptic.tick()
+                        checklistRaw = Checklist.encode(steps.mapIndexed { j, it -> if (j == i) it.copy(done = !it.done) else it }) ?: ""
+                    }) {
+                        Icon(
+                            if (step.done) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                            contentDescription = if (step.done) "Mark not done" else "Mark done",
+                            tint = if (step.done) MaterialTheme.colorScheme.primary else Tracker.colors.faint,
+                        )
+                    }
+                    Text(
+                        step.text,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            textDecoration = if (step.done) TextDecoration.LineThrough else TextDecoration.None,
+                        ),
+                        color = if (step.done) Tracker.colors.faint else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { checklistRaw = Checklist.encode(steps.filterIndexed { j, _ -> j != i }) ?: "" }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Remove step", tint = Tracker.colors.faint, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            fun addStep() {
+                val t = newStep.trim()
+                if (t.isEmpty()) return
+                checklistRaw = Checklist.encode(steps + Checklist.Item(t.take(120), false)) ?: ""
+                newStep = ""
+            }
+            OutlinedTextField(
+                value = newStep,
+                onValueChange = { newStep = it.take(120) },
+                placeholder = { Text("Add a step") },
+                singleLine = true,
+                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                trailingIcon = if (newStep.isNotBlank()) {
+                    { TextButton(onClick = { addStep() }) { Text("Add") } }
+                } else {
+                    null
+                },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(onNext = { addStep() }),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            // ---- Notes ----
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it.take(MAX_NOTES_LENGTH) },
+                label = { Text("Notes") },
+                minLines = 2,
+                maxLines = 6,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
             if (remindMinutes != null && notificationsBlocked) {
                 Text(
-                    "Notifications are off for Daily Tracker, so this reminder can't ring. Turn them on in your phone's settings.",
+                    "Notifications are off for Daysum, so this reminder can't ring. Turn them on in your phone's settings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -236,6 +344,31 @@ fun TaskSheet(
             )
             Spacer(Modifier.height(8.dp))
         }
+    }
+
+    if (newListOpen) {
+        var name by rememberSaveable { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { newListOpen = false },
+            title = { Text("New list") },
+            text = {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(24) },
+                    placeholder = { Text("e.g. Gym, Kids, Office") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = RoundedCornerShape(14.dp),
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = {
+                    listName = name.trim().replaceFirstChar { it.uppercase() }
+                    newListOpen = false
+                }) { Text("Use") }
+            },
+            dismissButton = { TextButton(onClick = { newListOpen = false }) { Text("Cancel") } },
+        )
     }
 
     when (picker) {
@@ -290,7 +423,7 @@ fun TaskSheet(
             text = {
                 Text(
                     "Your phone only lets reminders ring at the exact minute if you allow " +
-                        "\"Alarms & reminders\" for Daily Tracker. Without it, Android may deliver them late.",
+                        "\"Alarms & reminders\" for Daysum. Without it, Android may deliver them late.",
                 )
             },
             confirmButton = {

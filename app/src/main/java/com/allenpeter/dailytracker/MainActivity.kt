@@ -103,7 +103,7 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun unlock() {
-        AppLock.authenticate(this, "Unlock Daily Tracker", onSuccess = { locked = false })
+        AppLock.authenticate(this, "Unlock Daysum", onSuccess = { locked = false })
     }
 
     override fun onStart() {
@@ -129,9 +129,15 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        pendingShortcut = when (intent?.action) {
+        if (intent == null) return
+        pendingShortcut = when (intent.action) {
             ACTION_ADD_ENTRY -> ShortcutAction.ADD_ENTRY
             ACTION_ADD_TASK -> ShortcutAction.ADD_TASK
+            ACTION_VOICE -> ShortcutAction.VOICE
+            ACTION_OPEN_ENTRY -> intent.getLongExtra(EXTRA_ENTRY_ID, -1L).takeIf { it > 0 }
+                ?.let { ShortcutAction.OpenEntry(it) } ?: pendingShortcut
+            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
+                ?.let { ShortcutAction.Shared(it.take(1000)) } ?: pendingShortcut
             else -> pendingShortcut
         }
     }
@@ -139,6 +145,9 @@ class MainActivity : FragmentActivity() {
     companion object {
         const val ACTION_ADD_ENTRY = "com.allenpeter.dailytracker.ADD_ENTRY"
         const val ACTION_ADD_TASK = "com.allenpeter.dailytracker.ADD_TASK"
+        const val ACTION_VOICE = "com.allenpeter.dailytracker.VOICE"
+        const val ACTION_OPEN_ENTRY = "com.allenpeter.dailytracker.OPEN_ENTRY"
+        const val EXTRA_ENTRY_ID = "entry_id"
         private const val KEY_LOCKED = "locked"
         /** File pickers and the share sheet briefly background the app; don't re-lock for those. */
         private const val LOCK_AFTER_MS = 60_000L
@@ -163,7 +172,7 @@ private fun LockScreen(onUnlock: () -> Unit) {
                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = Color.White, modifier = Modifier.size(40.dp))
             }
             Spacer(Modifier.height(18.dp))
-            Text("Daily Tracker is locked", style = MaterialTheme.typography.titleLarge)
+            Text("Daysum is locked", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(6.dp))
             Text(
                 "Use your fingerprint or screen lock to continue.",

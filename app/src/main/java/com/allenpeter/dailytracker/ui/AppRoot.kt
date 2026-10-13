@@ -77,7 +77,19 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.allenpeter.dailytracker.data.AssistantReply
+import com.allenpeter.dailytracker.data.SmsCapture
 import com.allenpeter.dailytracker.data.TrackerRepository
+import com.allenpeter.dailytracker.ui.assistant.AssistantController
+import com.allenpeter.dailytracker.ui.assistant.AssistantSheet
+import com.allenpeter.dailytracker.ui.assistant.AssistantViewModel
+import com.allenpeter.dailytracker.ui.assistant.LocalAssistant
+import com.allenpeter.dailytracker.ui.assistant.rememberSpeaker
+import com.allenpeter.dailytracker.ui.assistant.rememberSpeechInput
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allenpeter.dailytracker.data.db.TaskEntity
 import com.allenpeter.dailytracker.domain.Dates
 import com.allenpeter.dailytracker.domain.TxType
@@ -157,19 +169,79 @@ fun AppRoot(
     fun targetDay(): LocalDate =
         if (currentRoute == Routes.CALENDAR) LocalDate.ofEpochDay(calendarDay) else LocalDate.now()
 
+    var celebration by remember { mutableStateOf<Celebration?>(null) }
+    val celebrate: (Celebration) -> Unit = remember { { c -> celebration = c } }
+
+    // ---- Assistant: typed quick add, voice, shared / pasted SMS ----
+    val context = LocalContext.current
+    val assistantVm = appViewModel { c, _ -> AssistantViewModel(c) }
+    val reply by assistantVm.reply.collectAsStateWithLifecycle()
+    val taskLists by assistantVm.lists.collectAsStateWithLifecycle()
+    val speakOn by assistantVm.speakReplies.collectAsStateWithLifecycle()
+    val speak = rememberSpeaker()
+    val haptic = rememberHaptics()
+    /** A task opened for editing from the assistant's "Edit" button. */
+    var editTask by remember { mutableStateOf<TaskEntity?>(null) }
+
+    fun afterAdd(r: AssistantReply, viaSheet: Boolean) {
+        when (r.kind) {
+            AssistantReply.Kind.TASK, AssistantReply.Kind.EXPENSE, AssistantReply.Kind.INCOME -> {
+                haptic.success()
+                celebrate(Celebration.Saved(if (r.kind == AssistantReply.Kind.TASK) "Task added" else "Saved"))
+                if (!viaSheet) messenger.show(r.reply, "Undo") { assistantVm.undo(r) }
+            }
+            AssistantReply.Kind.ANSWER -> haptic.click()
+            AssistantReply.Kind.NOT_UNDERSTOOD -> haptic.heavy()
+        }
+    }
+
+    val listen = rememberSpeechInput(
+        onText = { text ->
+            assistantVm.handle(text, SmsCapture.SOURCE_VOICE, LocalDate.now(), showSheet = true) { r ->
+                afterAdd(r, viaSheet = true)
+                if (speakOn) speak(r.reply)
+            }
+        },
+        onProblem = { messenger.show(it) },
+    )
+    val assistantController = remember(listen) {
+        AssistantController(
+            listen = listen,
+            submit = { text, day ->
+                assistantVm.handle(text, SmsCapture.SOURCE_QUICK, day, showSheet = false) { r -> afterAdd(r, viaSheet = false) }
+            },
+        )
+    }
+    fun pasteSms() {
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+        val text = runCatching { cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString() }
+            .getOrNull()?.trim()
+        if (text.isNullOrEmpty()) {
+            messenger.show("Copy a bank SMS first, then tap Paste SMS")
+        } else {
+            assistantVm.handle(text.take(1000), SmsCapture.SOURCE_SMS, LocalDate.now(), showSheet = true) { r -> afterAdd(r, viaSheet = true) }
+        }
+    }
+
     LaunchedEffect(shortcut) {
-        when (shortcut) {
+        when (val s = shortcut) {
             ShortcutAction.ADD_ENTRY -> navController.navigate(Routes.newEntry()) { launchSingleTop = true }
             ShortcutAction.ADD_TASK -> newTaskDay = LocalDate.now().toEpochDay()
+            ShortcutAction.VOICE -> listen()
+            is ShortcutAction.OpenEntry -> navController.navigate(Routes.editEntry(s.id)) { launchSingleTop = true }
+            is ShortcutAction.Shared -> assistantVm.handle(s.text, SmsCapture.SOURCE_SMS, LocalDate.now(), showSheet = true) { r ->
+                afterAdd(r, viaSheet = true)
+            }
             null -> Unit
         }
         if (shortcut != null) onShortcutHandled()
     }
 
-    var celebration by remember { mutableStateOf<Celebration?>(null) }
-    val celebrate: (Celebration) -> Unit = remember { { c -> celebration = c } }
-
-    CompositionLocalProvider(LocalMessenger provides messenger, LocalCelebrate provides celebrate) {
+    CompositionLocalProvider(
+        LocalMessenger provides messenger,
+        LocalCelebrate provides celebrate,
+        LocalAssistant provides assistantController,
+    ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             NavHost(
                 navController = navController,
@@ -270,6 +342,66 @@ fun AppRoot(
                     val day = targetDay().let { if (it.isAfter(LocalDate.now())) LocalDate.now() else it }
                     navController.navigate(Routes.newEntry(day, type))
                 },
+                onSpeak = {
+                    showChooser = false
+                    listen()
+                },
+                onPasteSms = {
+                    showChooser = false
+                    pasteSms()
+                },
+            )
+        }
+
+        reply?.let { r ->
+            AssistantSheet(
+                reply = r,
+                onDismiss = { assistantVm.dismiss() },
+                onUndo = if (r.undo != null) {
+                    {
+                        assistantVm.undo(r)
+                        messenger.show("Undone")
+                    }
+                } else {
+                    null
+                },
+                onEdit = when {
+                    r.entryId != null -> {
+                        {
+                            assistantVm.dismiss()
+                            navController.navigate(Routes.editEntry(r.entryId)) { launchSingleTop = true }
+                        }
+                    }
+                    r.taskId != null -> {
+                        {
+                            assistantVm.dismiss()
+                            assistantVm.loadTask(r.taskId) { editTask = it }
+                        }
+                    }
+                    else -> null
+                },
+                onAskAgain = {
+                    assistantVm.dismiss()
+                    listen()
+                },
+                onTry = { example ->
+                    assistantVm.dismiss()
+                    assistantVm.handle(example, SmsCapture.SOURCE_VOICE, LocalDate.now(), showSheet = true) { res -> afterAdd(res, viaSheet = true) }
+                },
+            )
+        }
+
+        editTask?.let { task ->
+            TaskSheet(
+                initial = task,
+                defaultDay = null,
+                knownLists = taskLists,
+                onDismiss = { editTask = null },
+                onSave = {
+                    assistantVm.saveTask(it)
+                    editTask = null
+                    messenger.show("Task updated")
+                },
             )
         }
 
@@ -277,6 +409,7 @@ fun AppRoot(
             TaskSheet(
                 initial = null,
                 defaultDay = LocalDate.ofEpochDay(day),
+                knownLists = taskLists,
                 onDismiss = { newTaskDay = null },
                 onSave = {
                     quick.save(it)
@@ -368,6 +501,8 @@ private fun AddChooser(
     onDismiss: () -> Unit,
     onTask: () -> Unit,
     onMoney: (TxType) -> Unit,
+    onSpeak: () -> Unit,
+    onPasteSms: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val c = Tracker.colors
@@ -407,6 +542,28 @@ private fun AddChooser(
                     tint = c.income,
                     soft = c.incomeSoft,
                     onClick = { onMoney(TxType.INCOME) },
+                    modifier = Modifier.weight(1f),
+                    compact = true,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ChoiceCard(
+                    icon = Icons.Rounded.Mic,
+                    title = "Speak",
+                    subtitle = "\u201cCoffee 15\u201d",
+                    tint = MaterialTheme.colorScheme.primary,
+                    soft = c.card2,
+                    onClick = onSpeak,
+                    modifier = Modifier.weight(1f),
+                    compact = true,
+                )
+                ChoiceCard(
+                    icon = Icons.Rounded.ContentPaste,
+                    title = "Paste SMS",
+                    subtitle = "From your bank",
+                    tint = MaterialTheme.colorScheme.primary,
+                    soft = c.card2,
+                    onClick = onPasteSms,
                     modifier = Modifier.weight(1f),
                     compact = true,
                 )

@@ -27,6 +27,21 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import com.allenpeter.dailytracker.domain.Categories
+import com.allenpeter.dailytracker.domain.ReminderTimes
+import com.allenpeter.dailytracker.domain.Repeat
+import com.allenpeter.dailytracker.domain.SmartInput
+import com.allenpeter.dailytracker.domain.SmartResult
+import com.allenpeter.dailytracker.domain.TxType
+import com.allenpeter.dailytracker.ui.assistant.LocalAssistant
+import java.time.LocalDate
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -109,10 +124,14 @@ fun TasksScreen(
     }
 
     fun toggle(task: TaskEntity) {
+        val repeating = Repeat.fromName(task.repeatRule) != Repeat.NONE
         vm.toggle(task) { next ->
             messenger.show("Nice! Next one: ${Dates.relativeDayLabel(next, state.today)}", "Undo") { vm.save(task) }
         }
+        // Ticked by mistake? One tap puts it back.
+        if (!task.done && !repeating) messenger.show("Done: ${task.text}", "Undo") { vm.save(task) }
     }
+    val assistant = LocalAssistant.current
 
     LazyColumn(
         modifier = Modifier
@@ -128,10 +147,12 @@ fun TasksScreen(
             QuickAddField(
                 requestFocus = focusAddField,
                 onFocusHandled = onFocusHandled,
-                placeholder = if (state.tab == TaskTab.UPCOMING) "Add a task for tomorrow…" else "Add a task for today…",
-                onAdd = {
-                    vm.quickAdd(it)
-                    celebrate(com.allenpeter.dailytracker.ui.Celebration.Saved("Task added"))
+                placeholder = "Task, \u201ccoffee 15\u201d or a question…",
+                currencyCode = state.currencyCode,
+                onMic = assistant.listen,
+                onAdd = { text ->
+                    val day = if (state.tab == TaskTab.UPCOMING) state.today.plusDays(1) else state.today
+                    assistant.submit(text, day)
                 },
             )
         }
@@ -145,6 +166,17 @@ fun TasksScreen(
                 onSelect = { vm.setTab(TaskTab.entries[it]) },
                 modifier = Modifier.padding(top = 4.dp),
             )
+        }
+        if (state.lists.isNotEmpty()) {
+            item(key = "lists") {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ListChip("All", state.list == null) { vm.setList(null) }
+                    state.lists.forEach { l -> ListChip(l, state.list == l) { vm.setList(if (state.list == l) null else l) } }
+                }
+            }
         }
         if (!state.loading && state.tasks.isEmpty()) {
             item(key = "empty") {
@@ -168,15 +200,40 @@ fun TasksScreen(
                 }
             }
         } else {
-            items(state.tasks, key = { it.id }) { task ->
-                TaskRow(
-                    task = task,
-                    today = state.today,
-                    onToggle = { toggle(task) },
-                    onEdit = { editing = task },
-                    onDelete = { deleteWithUndo(task) },
-                    modifier = Modifier.animateItem(),
-                )
+            if (state.tab == TaskTab.UPCOMING) {
+                // Upcoming, grouped by day: "Tomorrow", "Fri 16 Oct" …
+                state.tasks.groupBy { it.epochDay }.forEach { (day, tasks) ->
+                    item(key = "day-$day") {
+                        Text(
+                            day?.let { Dates.relativeDayLabel(LocalDate.ofEpochDay(it), state.today) } ?: "Someday",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp).animateItem(),
+                        )
+                    }
+                    items(tasks, key = { it.id }) { task ->
+                        TaskRow(
+                            task = task,
+                            today = state.today,
+                            onToggle = { toggle(task) },
+                            onEdit = { editing = task },
+                            onDelete = { deleteWithUndo(task) },
+                            modifier = Modifier.animateItem(),
+                            showDate = false,
+                        )
+                    }
+                }
+            } else {
+                items(state.tasks, key = { it.id }) { task ->
+                    TaskRow(
+                        task = task,
+                        today = state.today,
+                        onToggle = { toggle(task) },
+                        onEdit = { editing = task },
+                        onDelete = { deleteWithUndo(task) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
     }
@@ -185,6 +242,7 @@ fun TasksScreen(
         TaskSheet(
             initial = task,
             defaultDay = null,
+            knownLists = state.lists,
             onDismiss = { editing = null },
             onSave = {
                 vm.save(it)
@@ -215,6 +273,10 @@ private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit) {
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.semantics { heading() },
             )
+        }
+        if (state.streak >= 1) {
+            StreakBadge(state.streak)
+            Spacer(Modifier.width(8.dp))
         }
         HeaderIconButton(Icons.Rounded.Search, "Search tasks and entries", onSearch)
     }
@@ -299,6 +361,8 @@ private fun QuickAddField(
     requestFocus: Boolean,
     onFocusHandled: () -> Unit,
     placeholder: String,
+    currencyCode: String,
+    onMic: () -> Unit,
     onAdd: (String) -> Unit,
 ) {
     var text by rememberSaveable { mutableStateOf("") }
@@ -318,6 +382,7 @@ private fun QuickAddField(
         }
     }
     val shape = RoundedCornerShape(28.dp)
+    Column {
     Row(
         Modifier
             .fillMaxWidth()
@@ -347,19 +412,96 @@ private fun QuickAddField(
             )
         }
         Spacer(Modifier.width(8.dp))
+        // Empty: a mic for the voice assistant. Typing: + to add.
         Box(
             Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(if (text.isBlank()) Tracker.colors.card2 else MaterialTheme.colorScheme.primary)
-                .clickable(enabled = text.isNotBlank(), onClickLabel = "Add task") { submit() },
+                .background(MaterialTheme.colorScheme.primary)
+                .clickable(onClickLabel = if (text.isBlank()) "Speak" else "Add") {
+                    if (text.isBlank()) {
+                        haptic.click()
+                        onMic()
+                    } else {
+                        submit()
+                    }
+                },
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                Icons.Rounded.Add,
+                if (text.isBlank()) Icons.Rounded.Mic else Icons.Rounded.Add,
                 contentDescription = null,
-                tint = if (text.isBlank()) Tracker.colors.faint else MaterialTheme.colorScheme.onPrimary,
+                tint = MaterialTheme.colorScheme.onPrimary,
             )
         }
     }
+    // Live preview of what Daysum understood, so there are no surprises.
+    val preview = remember(text, currencyCode) { if (text.isBlank()) null else previewOf(text, currencyCode) }
+    if (preview != null) {
+        Row(
+            Modifier.padding(start = 20.dp, top = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(preview, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+    }
+}
+
+/** "Expense · AED 15.00 · Food" / "Task · Tomorrow · 10:00 AM" / "Question". */
+private fun previewOf(text: String, currencyCode: String): String? {
+    val today = LocalDate.now()
+    return when (val r = SmartInput.parse(text, today)) {
+        is SmartResult.AddMoney -> listOfNotNull(
+            if (r.type == TxType.INCOME) "Income" else "Expense",
+            Money.format(r.amountCents, currencyCode),
+            Categories.find(r.type, r.category).short,
+            r.payment.takeIf { it != com.allenpeter.dailytracker.domain.Payment.UNSET }?.label,
+            r.day.takeIf { it != today }?.let { Dates.relativeDayLabel(it, today) },
+            r.repeat.takeIf { it != Repeat.NONE }?.label,
+        ).joinToString(" · ")
+        is SmartResult.AddTask -> listOfNotNull(
+            "Task",
+            r.day?.let { Dates.relativeDayLabel(it, today) },
+            r.time?.let { ReminderTimes.timeLabel(it, false) },
+            r.repeat.takeIf { it != Repeat.NONE }?.label,
+            r.list?.let { "#$it" },
+            if (r.important) "Important" else null,
+        ).joinToString(" · ")
+        is SmartResult.Ask -> "Question — tap + to ask"
+        SmartResult.Empty -> null
+    }
+}
+
+@Composable
+private fun StreakBadge(days: Int) {
+    val warm = Tracker.colors.warning
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(warm.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .semantics { contentDescription = "$days day streak" },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = warm, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("$days", style = NumberStyles.small, color = warm)
+    }
+}
+
+@Composable
+private fun ListChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        shape = RoundedCornerShape(12.dp),
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    )
 }

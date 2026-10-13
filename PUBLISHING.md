@@ -1,4 +1,4 @@
-# Publishing Daily Tracker on Google Play — checklist
+# Publishing Daysum on Google Play — checklist
 
 Budget about **3 weeks** for a first launch on a new *personal* developer account (14-day closed test + review).
 
@@ -14,7 +14,7 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 - [ ] Release build tested on a real phone (tasks add/edit/complete/delete + undo, calendar, daybook add/edit/delete, backup → restore, CSV export, dark mode)
 
 ## 3. Create the app in Play Console
-- App name: **Daily Tracker – Tasks & Money** (≤30 characters)
+- App name: **Daysum: Tasks & Expense Tracker** (30 characters — the keywords help people find it)
 - Default language: English · App (not game) · Free
 
 ## 4. App content (Policy section) — suggested answers
@@ -24,65 +24,74 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 | Ads | **No**, the app contains no ads |
 | App access | All functionality is available without special access (no login) |
 | Content rating | Complete the questionnaire: category *Productivity*; answer **No** to violence, sexual content, gambling, user interaction, sharing location, etc. → expect "Everyone / 3+" |
-| Target audience | 18+ (keeps you out of the Families program requirements). 13+ is also fine for a budgeting app |
+| Target audience | 18+ (keeps you out of the Families program requirements) |
 | News app | No |
 | Government app | No |
 | Financial features | It's a personal to-do list and income/expense log; it offers **no** loans, banking, payments, trading or crypto. Pick the option that matches that description in the form |
 | Health | No |
 | **Data safety** | See below |
+| **SMS permissions** | See "SMS declaration" below — required because of the optional bank-SMS feature |
 
 ### Data safety form
 - Does your app collect or share any of the required user data types? → **No**
-  (Data processed only on the device and never sent off it is not "collected" under Play's definition.)
+  (Data processed only on the device and never sent off it is not "collected" under Play's definition.
+  This includes bank SMS, which are read and stored only on the phone.)
 - Is all user data encrypted in transit? → Not applicable (no data leaves the device)
 - Do you provide a way for users to request that their data be deleted? → Yes: Settings → Erase all data, or uninstall
-- Result shown on your listing: **"No data collected · No data shared"**, which is a strong selling point for a money app.
+- Result shown on your listing: **"No data collected · No data shared"**.
+
+### SMS declaration (Permissions declaration form)
+Daysum declares `READ_SMS` and `RECEIVE_SMS` for the optional "Add bank SMS automatically" feature.
+Google allows this only under the **"SMS-based money management"** exception, after review.
+- Core functionality: *"Daysum is a personal budget and expense tracker. With the user's opt-in it reads bank, card and UPI transaction SMS on the device to log expenses and income automatically. There is no other way to get this information without the user typing every payment by hand."*
+- Explain that the feature is **off by default**, explained in a dialog before the permission is asked, processed entirely on the device, and that OTPs, promotions and personal messages are ignored and never stored.
+- Provide a short screen recording: Settings → Smart features → Add bank SMS automatically → dialog → permission → a test bank SMS becoming an entry.
+
+**If the SMS declaration is rejected or you want the fastest approval:** delete the two `READ_SMS` / `RECEIVE_SMS`
+lines (and the `SmsReceiver` block) from `AndroidManifest.xml` and rebuild. Everything else keeps working —
+"Paste SMS" in the + menu and "Share → Add to Daysum" from the Messages app need no permission at all.
 
 ## 5. Store listing
 **Short description (≤80 chars):**
-> Tasks, calendar and a daily income & expense book. Private, offline, no sign-up.
+> Tasks, expenses & budget in one place. Speak it, or let bank SMS log it. Private.
 
 **Full description (≤4000 chars):**
-> Daily Tracker keeps your day in one place: what you need to do, and where your money went. No account, no ads, nothing leaves your phone.
+> Daysum adds up your day: what you need to do, and where your money went. Type it, say it, or let your bank SMS log it — no account, no ads, nothing leaves your phone.
 >
-> ✅ TASKS THAT REMIND YOU
-> • Add a task in seconds — for today, tomorrow or any date
-> • Set a reminder time; tick it off or snooze right from the notification
-> • Repeating tasks (daily, weekdays, weekly, monthly, yearly) move to the next date when done
-> • Star what's important; see Today, Upcoming and Done
+> ⚡ JUST TYPE OR SAY IT
+> • "coffee 15" → expense, Food · "salary 12000" → income · "call bank tomorrow 10am" → task with a reminder
+> • Voice assistant: "How much did I spend this week?" "What are my tasks today?" — it answers out loud
 >
-> 💰 DAYBOOK — INCOME & EXPENSE
-> • Log spending with a fast number pad, 12 categories and "paid with" (cash, card, bank, UPI/wallet)
-> • Rent, bills and salary can repeat and are added automatically
-> • Monthly budget with what's left and a daily allowance
-> • Smart insights: "You've spent 12% less than this time last month"
-> • Balance, money in and out, and where your money went
+> 💬 BANK SMS → ENTRIES (optional)
+> • Card, bank and UPI messages from UAE and Indian banks become entries automatically, with Undo
+> • Or copy a bank SMS and tap "Paste SMS", or share it to Daysum
+> • OTPs, offers and personal messages are ignored. Everything is processed on your phone.
 >
-> 📅 CALENDAR
-> • A clean month view; tap any day to see its tasks and money together
+> ✅ TASKS THAT GET DONE
+> • Reminders that ring on time; mark done or snooze from the notification
+> • Repeats (daily, weekdays, weekly, monthly, yearly), checklists, notes and lists like Work or Home
+> • Today, Upcoming by day, and Done — with Undo if you tick by mistake
 >
-> 🔔 DAILY CHECK-IN
-> • An optional evening nudge to log what you spent
+> 💰 DAYBOOK & BUDGET
+> • 12 categories, cash / card / bank / UPI, recurring rent, bills and salary
+> • Monthly budget with a daily allowance and alerts at 80% and 100%
+> • Pie chart of money in vs out, and a 6-month trend
 >
-> 🏠 WIDGET & SHORTCUTS
-> • "Today" home-screen widget with + Task and + Money
-> • Long-press the app icon to add instantly
+> 🔥 STAY ON TRACK
+> • Daily streak, an evening check-in and a Sunday summary of your week
+>
+> 🏠 WIDGET, CALENDAR & SHORTCUTS
+> • Home-screen widget: tick tasks, see today's spending, add in one tap
+> • Month calendar with tasks and money together
 >
 > 🔒 PRIVATE BY DESIGN
-> • Optional app lock with fingerprint or screen lock
-> • Everything stays on your phone. No sign-up, no internet permission, no ads, no tracking.
+> • No sign-up, no internet permission, no ads, no tracking · optional fingerprint lock
+> • WhatsApp-style backup to your own Google Drive, plus CSV export
 >
-> 💾 YOUR DATA, YOUR FILES
-> • Back up to a file and restore on a new phone; export to CSV for Excel or Google Sheets
->
-> ✨ AND MORE
-> • Light, dark and auto themes with 5 accent colours
-> • Any currency: AED, ₹, $, €, £ and every other ISO currency
-> • Search across tasks and entries
->
-> Simple, fast and private.
+> Any currency · Light & dark · 5 accent colours
 
 **Permissions declaration (Play Console → App content):**
+- *SMS* — see "SMS declaration" above.
 - *Exact alarms* — Play may ask why the app uses `SCHEDULE_EXACT_ALARM`. Answer: "User-set task reminders that must ring at the time the user picks." (The app works without it; reminders may just be a few minutes late.)
 - *Notifications* — no form needed; Android asks the user.
 
@@ -91,7 +100,7 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 - [ ] Feature graphic: `store/feature-graphic-1024x500.png`
 - [ ] Phone screenshots (2–8, at least 1080 px on the short side): take them from an emulator (Pixel 8) with some
       sample expenses, in this order: Home → Task with reminder → Daybook (with budget) → Calendar → Add entry → Widget. Dark-mode shots make a nice extra.
-- Category: **Finance** · Tags: budget, expense tracker, money manager
+- Category: **Finance** · Tags: budget, expense tracker, money manager, to-do list
 - Contact email: your support address
 
 ## 6. Closed test (days ~2–16)

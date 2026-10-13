@@ -41,6 +41,29 @@ class ReminderReceiver : BroadcastReceiver() {
                         TodayWidget.refresh(context)
                     }
                     ACTION_TEST -> Notifications.showTest(context)
+                    ACTION_UNDO_TX -> {
+                        val txId = intent.getLongExtra(EXTRA_TX_ID, -1L)
+                        c.repository.getTx(txId)?.let { c.repository.deleteTx(it) }
+                        Notifications.cancel(context, Notifications.smsNotificationId(txId))
+                        TodayWidget.refresh(context)
+                    }
+                    ACTION_WEEKLY -> {
+                        val settings = c.settingsRepository.current()
+                        if (settings.weeklySummary) {
+                            val today = LocalDate.now()
+                            val week = com.allenpeter.dailytracker.domain.AskPeriod.WEEK.range(today)
+                            val lastWeek = (week.first - 7)..(week.first - 1)
+                            val text = com.allenpeter.dailytracker.domain.WeeklySummary.text(
+                                spentCents = c.repository.spentOnce(week),
+                                lastWeekCents = c.repository.spentOnce(lastWeek),
+                                tasksDone = c.repository.tasksDoneBetween(week),
+                                streak = settings.streak.shownOn(today.toEpochDay()),
+                                fmt = { Money.format(it, settings.currencyCode) },
+                            )
+                            Notifications.showWeekly(context, "Your week with Daysum", text)
+                        }
+                        c.reminderScheduler.scheduleWeekly(settings) // next Sunday
+                    }
                     ACTION_SNOOZE -> {
                         Notifications.cancelTask(context, taskId)
                         c.reminderScheduler.snooze(taskId, 15)
@@ -74,6 +97,9 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_CHECK_IN = "com.allenpeter.dailytracker.CHECK_IN"
         const val ACTION_TEST = "com.allenpeter.dailytracker.REMINDER_TEST"
         const val EXTRA_TASK_ID = "task_id"
+        const val ACTION_UNDO_TX = "com.allenpeter.dailytracker.UNDO_TX"
+        const val ACTION_WEEKLY = "com.allenpeter.dailytracker.WEEKLY"
+        const val EXTRA_TX_ID = "tx_id"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
