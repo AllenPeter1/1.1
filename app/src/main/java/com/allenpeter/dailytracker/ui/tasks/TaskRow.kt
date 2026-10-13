@@ -52,6 +52,7 @@ import com.allenpeter.dailytracker.domain.Dates
 import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
 import com.allenpeter.dailytracker.ui.components.Chip
+import com.allenpeter.dailytracker.ui.components.SwipeToDelete
 import com.allenpeter.dailytracker.ui.rememberHaptics
 import com.allenpeter.dailytracker.ui.theme.Tracker
 import java.time.LocalDate
@@ -100,39 +101,8 @@ fun TaskRow(
 ) {
     val colors = Tracker.colors
     val context = LocalContext.current
-    val haptic = rememberHaptics()
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                haptic.heavy()
-                onDelete()
-                true
-            } else {
-                false
-            }
-        },
-        positionalThreshold = { distance -> distance * 0.4f },
-    )
     val shape = RoundedCornerShape(18.dp)
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier.semantics {
-            customActions = listOf(CustomAccessibilityAction("Delete") { onDelete(); true })
-        },
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .clip(shape)
-                    .background(colors.expenseSoft)
-                    .padding(horizontal = 24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = colors.expense)
-            }
-        },
-    ) {
+    SwipeToDelete(onDelete = onDelete, shape = shape, modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

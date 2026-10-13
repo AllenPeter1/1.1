@@ -90,6 +90,28 @@ object Notifications {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    fun showTest(context: Context) {
+        if (!canPost(context)) return
+        val time = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("h:mm a"))
+        val builder = NotificationCompat.Builder(context, CHANNEL_TASKS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(0xFF2F54EB.toInt())
+            .setContentTitle("Reminders are working")
+            .setContentText("This test rang at $time. Your task reminders will ring the same way.")
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, TEST_ID))
+        try {
+            NotificationManagerCompat.from(context).notify(TEST_ID, builder.build())
+        } catch (e: SecurityException) {
+            // Ignored.
+        }
+    }
+
+    private const val TEST_ID = Int.MAX_VALUE - 5
+
     fun cancelTask(context: Context, taskId: Long) {
         NotificationManagerCompat.from(context).cancel(taskId.toInt())
     }

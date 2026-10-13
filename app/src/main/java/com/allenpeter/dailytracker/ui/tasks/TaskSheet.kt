@@ -254,7 +254,12 @@ fun TaskSheet(
             onPicked = {
                 remindMinutes = it.hour * 60 + it.minute
                 if (epochDay == null) epochDay = today.toEpochDay()
-                picker = SheetPicker.NONE
+                // Android 14+ only rings at the exact minute if the user allows "Alarms & reminders".
+                picker = if (com.allenpeter.dailytracker.reminders.ReminderScheduler(context).canUseExactTiming()) {
+                    SheetPicker.NONE
+                } else {
+                    SheetPicker.EXACT
+                }
             },
             extraAction = if (remindMinutes != null) {
                 {
@@ -279,11 +284,35 @@ fun TaskSheet(
                 picker = SheetPicker.NONE
             },
         )
+        SheetPicker.EXACT -> androidx.compose.material3.AlertDialog(
+            onDismissRequest = { picker = SheetPicker.NONE },
+            title = { Text("Ring on time?") },
+            text = {
+                Text(
+                    "Your phone only lets reminders ring at the exact minute if you allow " +
+                        "\"Alarms & reminders\" for Daily Tracker. Without it, Android may deliver them late.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    picker = SheetPicker.NONE
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                                android.net.Uri.parse("package:" + context.packageName),
+                            ),
+                        )
+                    }
+                }) { Text("Allow") }
+            },
+            dismissButton = { TextButton(onClick = { picker = SheetPicker.NONE }) { Text("Not now") } },
+        )
         SheetPicker.NONE -> Unit
     }
 }
 
-private enum class SheetPicker { NONE, DATE, TIME, REPEAT }
+private enum class SheetPicker { NONE, DATE, TIME, REPEAT, EXACT }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -5,23 +5,38 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
  * App-wide snackbar ("Expense added — AED 25.00", "Task deleted · Undo"). It lives at the root,
  * so a message sent just before leaving a screen still shows on the next one.
+ * Kept short: 2 seconds for a message, 4 seconds when it offers Undo.
  */
 class Messenger(private val scope: CoroutineScope, val host: SnackbarHostState) {
+    private var timer: Job? = null
+
     fun show(text: String, actionLabel: String? = null, onAction: () -> Unit = {}) {
         scope.launch {
             host.currentSnackbarData?.dismiss()
+            timer?.cancel()
+            timer = scope.launch {
+                delay(if (actionLabel != null) UNDO_MS else MESSAGE_MS)
+                host.currentSnackbarData?.dismiss()
+            }
             val result = host.showSnackbar(
                 message = text,
                 actionLabel = actionLabel,
-                duration = if (actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                duration = SnackbarDuration.Indefinite,
             )
             if (result == SnackbarResult.ActionPerformed) onAction()
         }
+    }
+
+    private companion object {
+        const val MESSAGE_MS = 2_000L
+        const val UNDO_MS = 4_000L
     }
 }
 

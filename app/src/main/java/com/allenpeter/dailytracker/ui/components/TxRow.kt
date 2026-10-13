@@ -100,43 +100,6 @@ fun TxRow(
     if (onDelete == null) {
         Box(modifier) { row() }
     } else {
-        SwipeRow(modifier, onDelete, shape, row)
+        SwipeToDelete(onDelete = onDelete, shape = shape, modifier = modifier) { row() }
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SwipeRow(
-    modifier: Modifier,
-    onDelete: () -> Unit,
-    shape: RoundedCornerShape,
-    row: @Composable () -> Unit,
-) {
-    val colors = Tracker.colors
-    val haptic = com.allenpeter.dailytracker.ui.rememberHaptics()
-    val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                haptic.heavy()
-                onDelete()
-                true
-            } else {
-                false
-            }
-        },
-        positionalThreshold = { distance -> distance * 0.4f },
-    )
-    SwipeToDismissBox(
-        state = dismissState,
-        modifier = modifier.semantics { customActions = listOf(CustomAccessibilityAction("Delete") { onDelete(); true }) },
-        enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Box(
-                Modifier.fillMaxSize().clip(shape).background(colors.expenseSoft).padding(horizontal = 24.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = colors.expense)
-            }
-        },
-    ) { row() }
 }

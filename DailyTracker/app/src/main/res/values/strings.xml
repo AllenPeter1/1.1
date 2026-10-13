@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Daily Tracker</string>
+    <string name="shortcut_add_short">Add entry</string>
+    <string name="shortcut_add_long">Add income or expense</string>
+    <string name="shortcut_task_short">Add task</string>
+    <string name="shortcut_task_long">Add a task</string>
+</resources>

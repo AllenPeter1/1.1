@@ -1,0 +1,159 @@
+package com.allenpeter.dailytracker.data
+
+import android.content.ContentResolver
+import android.net.Uri
+import com.allenpeter.dailytracker.data.db.TaskEntity
+import com.allenpeter.dailytracker.data.db.TxEntity
+import com.allenpeter.dailytracker.domain.Csv
+import com.allenpeter.dailytracker.domain.Dates
+import com.allenpeter.dailytracker.domain.Money
+import com.allenpeter.dailytracker.domain.Period
+import com.allenpeter.dailytracker.domain.TxType
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Exports (CSV), backs up and restores (JSON) through files the user picks with the system
+ * file picker — no storage permission and no internet needed.
+ */
+class BackupManager(
+    private val contentResolver: ContentResolver,
+    private val repository: TrackerRepository,
+    private val settingsRepository: SettingsRepository,
+) {
+
+    /** Daybook entries as CSV. Returns the number of rows written. */
+    suspend fun exportCsv(uri: Uri): Int = withContext(Dispatchers.IO) {
+        val currency = settingsRepository.settings.first().currencyCode
+        val rows = repository.allTxOnce().map { t ->
+            val type = TxType.fromName(t.type)
+            listOf(
+                Dates.iso(LocalDate.ofEpochDay(t.epochDay)),
+                type.label,
+                t.category,
+                (if (type == TxType.EXPENSE) "-" else "") + Money.plain(t.amountCents),
+                currency,
+                t.note,
+            )
+        }
+        writeText(uri, Csv.build(listOf("Date", "Type", "Category", "Amount", "Currency", "Note"), rows))
+        rows.size
+    }
+
+    /** Full backup of tasks, Daybook entries and settings. Returns the number of items saved. */
+    suspend fun backup(uri: Uri): Int = withContext(Dispatchers.IO) {
+        val settings = settingsRepository.settings.first()
+        val tasks = repository.allTasksOnce()
+        val txs = repository.allTxOnce()
+        val json = JSONObject().apply {
+            put("app", APP_ID)
+            put("formatVersion", FORMAT_VERSION)
+            put("exportedAt", System.currentTimeMillis())
+            put("settings", JSONObject().apply {
+                put("currencyCode", settings.currencyCode)
+                put("themeMode", settings.themeMode.name)
+                put("period", settings.period.name)
+            })
+            put("tasks", JSONArray().apply {
+                tasks.forEach { t ->
+                    put(JSONObject().apply {
+                        put("id", t.id)
+                        put("text", t.text)
+                        put("epochDay", t.epochDay ?: JSONObject.NULL)
+                        put("done", t.done)
+                        put("createdAt", t.createdAt)
+                    })
+                }
+            })
+            put("transactions", JSONArray().apply {
+                txs.forEach { t ->
+                    put(JSONObject().apply {
+                        put("id", t.id)
+                        put("type", t.type)
+                        put("amountCents", t.amountCents)
+                        put("category", t.category)
+                        put("epochDay", t.epochDay)
+                        put("note", t.note)
+                        put("createdAt", t.createdAt)
+                    })
+                }
+            })
+        }
+        writeText(uri, json.toString(2))
+        tasks.size + txs.size
+    }
+
+    /**
+     * Replaces all data with the backup's content. The whole file is parsed before anything is
+     * deleted, so a damaged file leaves existing data untouched. Returns the number of items restored.
+     */
+    suspend fun restore(uri: Uri): Int = withContext(Dispatchers.IO) {
+        val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() }
+            ?: throw BackupException("Couldn't open the selected file.")
+        val root = runCatching { JSONObject(text) }.getOrElse { throw BackupException("This isn't a Daily Tracker backup file.") }
+        if (root.optString("app") != APP_ID) throw BackupException("This isn't a Daily Tracker backup file.")
+        if (root.optInt("formatVersion", 0) > FORMAT_VERSION) {
+            throw BackupException("This backup was made by a newer version of the app. Update the app and try again.")
+        }
+        val parsed = runCatching {
+            val tasks = root.optJSONArray("tasks")?.let { arr ->
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    TaskEntity(
+                        id = o.getLong("id"),
+                        text = o.getString("text"),
+                        epochDay = if (o.isNull("epochDay")) null else o.getLong("epochDay"),
+                        done = o.optBoolean("done", false),
+                        createdAt = o.optLong("createdAt", 0L),
+                    )
+                }
+            } ?: emptyList()
+            val txs = root.optJSONArray("transactions")?.let { arr ->
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    TxEntity(
+                        id = o.getLong("id"),
+                        type = TxType.fromName(o.optString("type")).name,
+                        amountCents = o.getLong("amountCents"),
+                        category = o.optString("category", "Other"),
+                        epochDay = o.getLong("epochDay"),
+                        note = o.optString("note", ""),
+                        createdAt = o.optLong("createdAt", 0L),
+                    )
+                }
+            } ?: emptyList()
+            tasks to txs
+        }.getOrElse { throw BackupException("The backup file is damaged and couldn't be read.") }
+
+        repository.replaceAll(parsed.first, parsed.second)
+        root.optJSONObject("settings")?.let { s ->
+            settingsRepository.restore(
+                AppSettings(
+                    currencyCode = s.optString("currencyCode", SettingsRepository.defaultCurrencyCode()),
+                    themeMode = runCatching { ThemeMode.valueOf(s.optString("themeMode")) }.getOrDefault(ThemeMode.SYSTEM),
+                    period = Period.fromName(s.optString("period")),
+                ),
+            )
+        }
+        parsed.first.size + parsed.second.size
+    }
+
+    private fun writeText(uri: Uri, text: String) {
+        // "wt" truncates; some cloud providers only accept "w" (fine, the file is brand new).
+        val stream = runCatching { contentResolver.openOutputStream(uri, "wt") }.getOrNull()
+            ?: contentResolver.openOutputStream(uri, "w")
+            ?: throw BackupException("Couldn't write to the selected location.")
+        stream.bufferedWriter(Charsets.UTF_8).use { it.write(text) }
+    }
+
+    companion object {
+        const val APP_ID = "daily-tracker"
+        const val FORMAT_VERSION = 1
+    }
+}
+
+class BackupException(message: String) : Exception(message)

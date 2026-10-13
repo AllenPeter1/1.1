@@ -32,6 +32,14 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     val messages = _messages.receiveAsFlow()
 
     fun canUseExactTiming(): Boolean = c.reminderScheduler.canUseExactTiming()
+    fun isBatteryUnrestricted(): Boolean = c.reminderScheduler.isBatteryUnrestricted()
+
+    fun sendTestReminder() {
+        c.reminderScheduler.scheduleTest()
+        viewModelScope.launch {
+            _messages.send("A test reminder will pop up in about 1 minute. Try locking your phone.")
+        }
+    }
 
     fun setCurrency(code: String) = act { settingsRepository.setCurrency(code) }
     fun setTheme(mode: ThemeMode) = act { settingsRepository.setThemeMode(mode) }

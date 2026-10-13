@@ -42,6 +42,8 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AlarmOn
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.NotificationAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DarkMode
@@ -133,6 +135,7 @@ fun SettingsScreen() {
     }
     val notificationsOn = remember(resumes) { Notifications.canPost(context) }
     val exactOn = remember(resumes) { vm.canUseExactTiming() }
+    val batteryOk = remember(resumes) { vm.isBatteryUnrestricted() }
     val lockAvailable = remember(resumes) { AppLock.isAvailable(context) }
     LaunchedEffect(resumes) { if (resumes > 1) vm.rearm() }
 
@@ -252,6 +255,31 @@ fun SettingsScreen() {
                             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
                         )
                     }
+                }
+            }
+            if (!batteryOk) {
+                SettingRow(
+                    Icons.Rounded.BatteryAlert,
+                    "Don't let battery saver delay reminders",
+                    "Set Daily Tracker to \"Unrestricted\" / \"Don't optimise\" in battery settings",
+                    tint = Tracker.colors.warning,
+                ) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")),
+                        )
+                    }
+                }
+            }
+            SettingRow(
+                Icons.Rounded.NotificationAdd,
+                "Send a test reminder",
+                "Rings in about 1 minute so you can check it works on this phone",
+            ) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsOn) {
+                    notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    vm.sendTestReminder()
                 }
             }
         }

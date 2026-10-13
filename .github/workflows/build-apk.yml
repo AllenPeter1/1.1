@@ -1,0 +1,51 @@
+# Builds an installable test APK on every push (and on demand from the Actions tab).
+# Download it from the run's "Artifacts" section: daily-tracker-apk → DailyTracker-<version>.apk
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the project layout
+        run: |
+          for f in settings.gradle.kts gradlew app/build.gradle.kts app/src/main/AndroidManifest.xml; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing. Upload the CONTENTS of the DailyTracker folder to the top of the repository (you should see app/, gradle/, gradlew at the top level)."
+              exit 1
+            fi
+          done
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - run: chmod +x gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Give the APK a clear name
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk "out/DailyTracker-${VERSION}.apk"
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: daily-tracker-apk
+          path: out/*.apk
+          if-no-files-found: error

@@ -10,6 +10,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Receives reminder alarms and the "Mark done" / "Snooze" buttons on notifications. */
@@ -30,9 +31,16 @@ class ReminderReceiver : BroadcastReceiver() {
                     ACTION_DONE -> {
                         Notifications.cancelTask(context, taskId)
                         val task = c.repository.getTask(taskId)
-                        if (task != null && !task.done) c.repository.toggleTask(task)
-                        TodayWidget.refresh(context) // ticked from the widget or a notification
+                        if (task != null && !task.done) {
+                            TodayWidget.markJustDone(task)
+                            c.repository.toggleTask(task)
+                        }
+                        // Show it ticked and struck through, then let it leave the widget.
+                        TodayWidget.refresh(context)
+                        delay(TodayWidget.LINGER_MS + 100)
+                        TodayWidget.refresh(context)
                     }
+                    ACTION_TEST -> Notifications.showTest(context)
                     ACTION_SNOOZE -> {
                         Notifications.cancelTask(context, taskId)
                         c.reminderScheduler.snooze(taskId, 15)
@@ -64,6 +72,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_DONE = "com.allenpeter.dailytracker.REMINDER_DONE"
         const val ACTION_SNOOZE = "com.allenpeter.dailytracker.REMINDER_SNOOZE"
         const val ACTION_CHECK_IN = "com.allenpeter.dailytracker.CHECK_IN"
+        const val ACTION_TEST = "com.allenpeter.dailytracker.REMINDER_TEST"
         const val EXTRA_TASK_ID = "task_id"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

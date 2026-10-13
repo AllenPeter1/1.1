@@ -3,6 +3,7 @@ package com.allenpeter.dailytracker.ui.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -286,11 +287,11 @@ fun DailyTrackerTheme(
         }
     }
     CompositionLocalProvider(LocalTrackerColors provides if (dark) darkTracker(t) else lightTracker(t)) {
-        MaterialTheme(
-            colorScheme = if (dark) darkScheme(t) else lightScheme(t),
-            typography = AppTypography,
-            shapes = AppShapes,
-            content = content,
-        )
+        val scheme = if (dark) darkScheme(t) else lightScheme(t)
+        MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes) {
+            // Default text/icon colour for everything not inside a Material surface. Without this,
+            // headings fall back to black, which is unreadable in dark mode.
+            CompositionLocalProvider(LocalContentColor provides scheme.onBackground, content = content)
+        }
     }
 }

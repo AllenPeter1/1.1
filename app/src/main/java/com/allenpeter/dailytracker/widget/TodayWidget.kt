@@ -7,6 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.view.View
+import android.text.SpannableString
+import android.text.style.StrikethroughSpan
 import android.widget.RemoteViews
 import android.content.res.Configuration
 import com.allenpeter.dailytracker.DailyTrackerApp
@@ -69,7 +71,19 @@ class TodayWidget : AppWidgetProvider() {
                 snap.tasksDone == snap.tasksTotal -> "All done"
                 else -> "${snap.tasksDone} of ${snap.tasksTotal} done"
             }
-            val shown = snap.openTasks.take(ROW_IDS.size)
+            // Tasks ticked on the widget in the last few seconds stay in place, struck through,
+            // so you can see what you did before they slide away.
+            val now = System.currentTimeMillis()
+            recentlyDone.entries.removeAll { now - it.value.second > LINGER_MS + 1_000 }
+            val lingering = recentlyDone.values.filter { now - it.second <= LINGER_MS }.map { it.first }
+            val openIds = snap.openTasks.map { it.id }.toSet()
+            val merged = snap.openTasks + lingering.filter { it.id !in openIds }
+            val order = lastShownIds
+            val shown = merged
+                .sortedBy { t -> order.indexOf(t.id).let { if (it < 0) Int.MAX_VALUE else it } }
+                .take(ROW_IDS.size)
+            lastShownIds = shown.map { it.id }
+            val doneIds = lingering.map { it.id }.toSet()
             ids.forEach { id ->
                 val views = RemoteViews(context.packageName, R.layout.widget_today).apply {
                     // Theme colours
@@ -100,21 +114,42 @@ class TodayWidget : AppWidgetProvider() {
                         if (task == null) {
                             setViewVisibility(row, View.GONE)
                         } else {
-                            val overdue = task.epochDay != null && task.epochDay < today
+                            val justDone = task.id in doneIds
+                            val overdue = !justDone && task.epochDay != null && task.epochDay < today
                             setViewVisibility(row, View.VISIBLE)
-                            setTextViewText(text, (if (task.important) "★ " else "") + task.text + (if (overdue) " · overdue" else ""))
-                            setTextColor(text, if (overdue) col.overdue else col.text)
+                            val label = (if (task.important) "★ " else "") + task.text + (if (overdue) " · overdue" else "")
+                            if (justDone) {
+                                setTextViewText(text, SpannableString(label).apply { setSpan(StrikethroughSpan(), 0, length, 0) })
+                                setTextColor(text, col.muted)
+                                setImageViewResource(RING_IDS[i], R.drawable.widget_check_done)
+                                setInt(RING_IDS[i], "setColorFilter", 0)
+                            } else {
+                                setTextViewText(text, label)
+                                setTextColor(text, if (overdue) col.overdue else col.text)
+                                setImageViewResource(RING_IDS[i], R.drawable.widget_ring)
+                            }
                             // Tap the circle to tick the task off; tap the text to open the app.
-                            setOnClickPendingIntent(check, markDone(context, task.id))
+                            if (!justDone) setOnClickPendingIntent(check, markDone(context, task.id))
                             setOnClickPendingIntent(text, launch(context, null, 10))
                         }
                     }
-                    val more = snap.openTasks.size - shown.size
+                    val more = merged.size - shown.size
                     setViewVisibility(R.id.widget_more, if (more > 0) View.VISIBLE else View.GONE)
                     setTextViewText(R.id.widget_more, "+$more more in the app")
                 }
                 manager.updateAppWidget(id, views)
             }
+        }
+
+        /** How long a ticked task stays visible (struck through) before it leaves the widget. */
+        const val LINGER_MS = 5_000L
+
+        /** Tasks just ticked on the widget → (task as it was, when). */
+        private val recentlyDone = java.util.concurrent.ConcurrentHashMap<Long, Pair<com.allenpeter.dailytracker.data.db.TaskEntity, Long>>()
+        @Volatile private var lastShownIds: List<Long> = emptyList()
+
+        fun markJustDone(task: com.allenpeter.dailytracker.data.db.TaskEntity) {
+            recentlyDone[task.id] = task to System.currentTimeMillis()
         }
 
         private val ROW_IDS = listOf(
