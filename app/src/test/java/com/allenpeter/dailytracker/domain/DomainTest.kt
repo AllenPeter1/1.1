@@ -295,3 +295,44 @@ class NetSummaryTest {
         assertEquals(-20, NetSummary.keptPercent(50000, 60000))
     }
 }
+
+class AutoBackupPlanTest {
+    private val zone = java.time.ZoneId.of("Asia/Dubai")
+    private fun ms(s: String) = java.time.LocalDateTime.parse(s).atZone(zone).toInstant().toEpochMilli()
+    private val now = java.time.LocalDateTime.parse("2026-10-13T02:05")
+
+    @Test fun due() {
+        assertFalse(AutoBackupPlan.isDue(BackupFrequency.OFF, 0, now, zone))
+        assertTrue(AutoBackupPlan.isDue(BackupFrequency.DAILY, 0, now, zone))
+        assertTrue(AutoBackupPlan.isDue(BackupFrequency.DAILY, ms("2026-10-12T02:40"), now, zone))
+        assertFalse(AutoBackupPlan.isDue(BackupFrequency.DAILY, ms("2026-10-13T00:10"), now, zone))
+        assertFalse(AutoBackupPlan.isDue(BackupFrequency.WEEKLY, ms("2026-10-07T02:00"), now, zone))
+        assertTrue(AutoBackupPlan.isDue(BackupFrequency.WEEKLY, ms("2026-10-06T23:00"), now, zone))
+        assertFalse(AutoBackupPlan.isDue(BackupFrequency.MONTHLY, ms("2026-09-14T02:00"), now, zone))
+        assertTrue(AutoBackupPlan.isDue(BackupFrequency.MONTHLY, ms("2026-09-13T02:00"), now, zone))
+    }
+
+    @Test fun nextRun() {
+        assertEquals(java.time.Duration.ofMinutes(23 * 60 + 55), AutoBackupPlan.delayUntilNextRun(now))
+        assertEquals(java.time.Duration.ofHours(2), AutoBackupPlan.delayUntilNextRun(java.time.LocalDateTime.parse("2026-10-13T00:00")))
+    }
+
+    @Test fun labels() {
+        val today = java.time.LocalDate.parse("2026-10-13")
+        assertEquals("Never", AutoBackupPlan.lastLabel(0, today, true, zone))
+        assertEquals("Today, 10:53", AutoBackupPlan.lastLabel(ms("2026-10-13T10:53"), today, true, zone))
+        assertEquals("Yesterday, 02:00", AutoBackupPlan.lastLabel(ms("2026-10-12T02:00"), today, true, zone))
+        assertEquals("1 Oct 2026, 02:00", AutoBackupPlan.lastLabel(ms("2026-10-01T02:00"), today, true, zone))
+    }
+
+    @Test fun neverOverwriteWithEmpty() {
+        assertTrue(AutoBackupPlan.shouldSkipEmpty(0, 42))
+        assertFalse(AutoBackupPlan.shouldSkipEmpty(0, 0))
+        assertFalse(AutoBackupPlan.shouldSkipEmpty(3, 42))
+    }
+
+    @Test fun names() {
+        assertEquals(BackupFrequency.OFF, BackupFrequency.fromName(null))
+        assertEquals(BackupFrequency.WEEKLY, BackupFrequency.fromName("WEEKLY"))
+    }
+}

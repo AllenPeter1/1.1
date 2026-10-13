@@ -14,6 +14,7 @@ import androidx.room.withTransaction
 import com.allenpeter.dailytracker.data.db.AppDatabase
 import com.allenpeter.dailytracker.data.db.TaskEntity
 import com.allenpeter.dailytracker.data.db.TxEntity
+import com.allenpeter.dailytracker.domain.BackupFrequency
 import com.allenpeter.dailytracker.domain.Period
 import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
@@ -49,6 +50,14 @@ data class AppSettings(
     val onboarded: Boolean = false,
     /** Vibrate on taps, saves and deletes. */
     val haptics: Boolean = true,
+    /** The backup file the user picked (Google Drive, phone storage …), as a content:// URI. */
+    val backupUri: String? = null,
+    val backupFrequency: BackupFrequency = BackupFrequency.OFF,
+    /** When the last backup to [backupUri] finished; 0 = never. */
+    val lastBackupAt: Long = 0L,
+    val lastBackupItems: Int = 0,
+    /** Why the last automatic backup failed, or null if it worked. */
+    val backupError: String? = null,
 ) {
     val checkInTime: LocalTime get() = LocalTime.of(checkInMinutes / 60, checkInMinutes % 60)
 }
@@ -68,6 +77,11 @@ class SettingsRepository(private val context: Context) {
         val appLock = booleanPreferencesKey("app_lock")
         val onboarded = booleanPreferencesKey("onboarded")
         val haptics = booleanPreferencesKey("haptics")
+        val backupUri = stringPreferencesKey("backup_uri")
+        val backupFrequency = stringPreferencesKey("backup_frequency")
+        val lastBackupAt = longPreferencesKey("backup_last_at")
+        val lastBackupItems = intPreferencesKey("backup_last_items")
+        val backupError = stringPreferencesKey("backup_error")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -85,6 +99,11 @@ class SettingsRepository(private val context: Context) {
                 // People upgrading from 1.0 already have a currency saved: don't show them the welcome.
                 onboarded = p[Keys.onboarded] ?: (p[Keys.currency] != null),
                 haptics = p[Keys.haptics] ?: true,
+                backupUri = p[Keys.backupUri],
+                backupFrequency = BackupFrequency.fromName(p[Keys.backupFrequency]),
+                lastBackupAt = p[Keys.lastBackupAt] ?: 0L,
+                lastBackupItems = p[Keys.lastBackupItems] ?: 0,
+                backupError = p[Keys.backupError],
             )
         }
 
@@ -99,6 +118,18 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCheckInMinutes(minutes: Int) = context.dataStore.edit { it[Keys.checkInMinutes] = minutes.coerceIn(0, 24 * 60 - 1) }
     suspend fun setAppLock(on: Boolean) = context.dataStore.edit { it[Keys.appLock] = on }
     suspend fun setHaptics(on: Boolean) = context.dataStore.edit { it[Keys.haptics] = on }
+
+    suspend fun setBackupLocation(uri: String?) = context.dataStore.edit {
+        if (uri == null) it.remove(Keys.backupUri) else it[Keys.backupUri] = uri
+        it.remove(Keys.backupError)
+    }
+    suspend fun setBackupFrequency(f: BackupFrequency) = context.dataStore.edit { it[Keys.backupFrequency] = f.name }
+    suspend fun recordBackup(at: Long, items: Int) = context.dataStore.edit {
+        it[Keys.lastBackupAt] = at
+        it[Keys.lastBackupItems] = items
+        it.remove(Keys.backupError)
+    }
+    suspend fun recordBackupError(message: String) = context.dataStore.edit { it[Keys.backupError] = message }
 
     suspend fun finishOnboarding(currencyCode: String, budgetCents: Long) = context.dataStore.edit {
         it[Keys.currency] = currencyCode

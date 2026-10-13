@@ -8,12 +8,15 @@ import com.allenpeter.dailytracker.data.Accent
 import com.allenpeter.dailytracker.data.AppSettings
 import com.allenpeter.dailytracker.data.BackupException
 import com.allenpeter.dailytracker.data.ThemeMode
+import com.allenpeter.dailytracker.domain.BackupFrequency
 import java.time.LocalTime
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -23,6 +26,13 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     private val settingsRepository = c.settingsRepository
 
     val settings: StateFlow<AppSettings?> = settingsRepository.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** "Google Drive · DailyTracker-backup.json", or null when no backup file is chosen yet. */
+    val backupPlace: StateFlow<String?> = settingsRepository.settings
+        .map { it.backupUri }
+        .distinctUntilChanged()
+        .map { c.autoBackup.describe(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _busy = MutableStateFlow(false)
@@ -72,15 +82,57 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         "Backup saved ($n ${if (n == 1) "item" else "items"})"
     }
 
+    /** The user picked (or created) the file to keep backing up to. Backs up straight away. */
+    fun chooseBackupFile(uri: Uri) = runFileTask {
+        if (!c.autoBackup.useLocation(uri)) {
+            return@runFileTask "That location can't be used for automatic backups. Try Google Drive or your phone's storage."
+        }
+        var s = settingsRepository.current()
+        if (s.backupFrequency == BackupFrequency.OFF) {
+            settingsRepository.setBackupFrequency(BackupFrequency.DAILY)
+            s = settingsRepository.current()
+        }
+        c.autoBackup.schedule(s.backupFrequency, hasLocation = true, replace = true)
+        val n = c.autoBackup.backupNow()
+        "Backed up ${items(n)} · it'll stay up to date ${s.backupFrequency.detail.lowercase()}"
+    }
+
+    fun backupNow() = runFileTask {
+        val n = c.autoBackup.backupNow()
+        "Backed up ${items(n)}"
+    }
+
+    fun setBackupFrequency(f: BackupFrequency) = act {
+        settingsRepository.setBackupFrequency(f)
+        val s = settingsRepository.current()
+        c.autoBackup.schedule(f, s.backupUri != null, replace = true)
+        _messages.send(if (f == BackupFrequency.OFF) "Automatic backup is off" else "Automatic backup: ${f.label.lowercase()}")
+    }
+
     fun restore(uri: Uri) = runFileTask {
         val n = c.backupManager.restore(uri)
         c.rearmEverything()
-        "Restored $n ${if (n == 1) "item" else "items"}"
+        // Like WhatsApp: after restoring from a file, keep backing up to that same file.
+        if (settingsRepository.current().backupUri == null && c.autoBackup.useLocation(uri)) {
+            settingsRepository.setBackupFrequency(BackupFrequency.DAILY)
+            c.autoBackup.schedule(BackupFrequency.DAILY, hasLocation = true, replace = true)
+            settingsRepository.recordBackup(System.currentTimeMillis(), n)
+        }
+        "Restored ${items(n)}"
     }
+
+    /** Restore from the backup file that's already set up. */
+    fun restoreFromBackupFile() {
+        val uri = settings.value?.backupUri?.let(Uri::parse) ?: return
+        restore(uri)
+    }
+
+    private fun items(n: Int) = "$n ${if (n == 1) "item" else "items"}"
 
     fun eraseAll() = runFileTask {
         c.repository.eraseAll()
         settingsRepository.clear()
+        c.autoBackup.schedule(BackupFrequency.OFF, hasLocation = false, replace = true)
         c.reminderScheduler.scheduleCheckIn(settingsRepository.current())
         "All data erased"
     }

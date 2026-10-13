@@ -45,6 +45,12 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.NotificationAdd
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.AddToDrive
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -97,6 +103,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allenpeter.dailytracker.AppConfig
 import com.allenpeter.dailytracker.BuildConfig
 import com.allenpeter.dailytracker.data.Accent
+import com.allenpeter.dailytracker.data.AutoBackup
+import com.allenpeter.dailytracker.domain.AutoBackupPlan
+import com.allenpeter.dailytracker.domain.BackupFrequency
+import com.allenpeter.dailytracker.ui.components.PrimaryButton
 import com.allenpeter.dailytracker.data.ThemeMode
 import com.allenpeter.dailytracker.domain.Money
 import com.allenpeter.dailytracker.domain.ReminderTimes
@@ -116,13 +126,14 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, RESTORE, ERASE }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE }
 
 @Composable
 fun SettingsScreen() {
     val vm = appViewModel { c, _ -> SettingsViewModel(c) }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val backupPlace by vm.backupPlace.collectAsStateWithLifecycle()
     val messenger = LocalMessenger.current
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
@@ -146,6 +157,9 @@ fun SettingsScreen() {
     }
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(vm::backup)
+    }
+    val backupFileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(vm::chooseBackupFile)
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let(vm::restore)
@@ -337,10 +351,74 @@ fun SettingsScreen() {
             }
         }
 
+        // ---- Backup (WhatsApp-style) ----
+        GroupTitle("Backup")
+        SettingsCard(padded = false) {
+            val hasFile = s.backupUri != null
+            val failed = s.backupError
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                val tint = when {
+                    !hasFile -> Tracker.colors.faint
+                    failed != null -> Tracker.colors.expense
+                    else -> Tracker.colors.income
+                }
+                Box(
+                    Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(tint.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (hasFile && failed == null) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Last backup", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        AutoBackupPlan.lastLabel(s.lastBackupAt, LocalDate.now(), DateFormat.is24HourFormat(context)) +
+                            if (s.lastBackupAt > 0) " · ${s.lastBackupItems} items" else "",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (failed != null) {
+                        Text(failed, style = MaterialTheme.typography.bodySmall, color = Tracker.colors.expense)
+                    } else if (!hasFile) {
+                        Text(
+                            "Keep a copy in Google Drive so you never lose your tasks and money entries.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            SettingRow(
+                Icons.Rounded.AddToDrive,
+                "Backup location",
+                backupPlace ?: "Choose Google Drive or a folder on this phone",
+                enabled = !busy,
+            ) { backupFileLauncher.launch(AutoBackup.FILE_NAME) }
+            SettingRow(
+                Icons.Rounded.Schedule,
+                "Back up automatically",
+                if (s.backupFrequency == BackupFrequency.OFF) "Off" else s.backupFrequency.label + " · around 2 AM",
+                enabled = !busy,
+            ) {
+                if (hasFile) dialog = SettingsDialog.BACKUP_FREQUENCY else backupFileLauncher.launch(AutoBackup.FILE_NAME)
+            }
+            PrimaryButton(
+                text = if (busy) "Backing up…" else "Back up now",
+                icon = Icons.Rounded.CloudUpload,
+                enabled = !busy,
+                onClick = { if (hasFile) vm.backupNow() else backupFileLauncher.launch(AutoBackup.FILE_NAME) },
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),
+            )
+        }
+
         // ---- Data ----
         GroupTitle("Your data")
         SettingsCard(padded = false) {
-            SettingRow(Icons.Rounded.Backup, "Save a backup", "Keep a copy in Drive, Downloads or anywhere", enabled = !busy) {
+            SettingRow(Icons.Rounded.SaveAlt, "Save a one-time copy", "A dated copy anywhere you like, separate from the backup", enabled = !busy) {
                 backupLauncher.launch("daily-tracker-backup-${LocalDate.now()}.json")
             }
             SettingRow(Icons.Rounded.Restore, "Restore a backup", "Replaces what's on this phone", enabled = !busy) {
@@ -407,16 +485,39 @@ fun SettingsScreen() {
                 }
             },
         )
-        SettingsDialog.RESTORE -> ConfirmDialog(
-            title = "Restore a backup?",
-            message = "Everything currently on this phone will be replaced by the backup. Tip: save a backup first if you're not sure.",
-            confirmLabel = "Choose file",
+        SettingsDialog.BACKUP_FREQUENCY -> FrequencyDialog(
+            current = cur.backupFrequency,
             onDismiss = { dialog = SettingsDialog.NONE },
-            onConfirm = {
+            onPick = {
+                vm.setBackupFrequency(it)
                 dialog = SettingsDialog.NONE
-                // Some file managers label .json as octet-stream or text, so accept those too.
-                restoreLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
             },
+        )
+        SettingsDialog.RESTORE -> AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Restore a backup?") },
+            text = {
+                Text(
+                    "Everything currently on this phone will be replaced by the backup." +
+                        if (cur.backupUri != null) "\n\nYour backup: ${AutoBackupPlan.lastLabel(cur.lastBackupAt, LocalDate.now(), DateFormat.is24HourFormat(context))}" else "",
+                )
+            },
+            confirmButton = {
+                Row {
+                    TextButton(onClick = {
+                        dialog = SettingsDialog.NONE
+                        // Some file managers label .json as octet-stream or text, so accept those too.
+                        restoreLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
+                    }) { Text("Choose file") }
+                    if (cur.backupUri != null) {
+                        TextButton(onClick = {
+                            dialog = SettingsDialog.NONE
+                            vm.restoreFromBackupFile()
+                        }) { Text("Restore") }
+                    }
+                }
+            },
+            dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Cancel") } },
         )
         SettingsDialog.ERASE -> ConfirmDialog(
             title = "Erase all data?",
@@ -439,6 +540,39 @@ private fun openNotificationSettings(context: android.content.Context) {
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
         )
     }
+}
+
+@Composable
+private fun FrequencyDialog(current: BackupFrequency, onDismiss: () -> Unit, onPick: (BackupFrequency) -> Unit) {
+    val order = listOf(BackupFrequency.DAILY, BackupFrequency.WEEKLY, BackupFrequency.MONTHLY, BackupFrequency.OFF)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Back up automatically") },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                order.forEach { f ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = f == current, role = Role.RadioButton) { onPick(f) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = f == current, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(f.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Runs around 2 AM when the battery isn't low. Your backup file is replaced each time, just like WhatsApp.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
 }
 
 @Composable

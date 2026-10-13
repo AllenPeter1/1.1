@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.allenpeter.dailytracker.data.AutoBackup
 import com.allenpeter.dailytracker.data.BackupManager
 import com.allenpeter.dailytracker.data.SettingsRepository
 import com.allenpeter.dailytracker.data.TrackerRepository
@@ -34,6 +35,7 @@ class AppContainer(private val context: Context) {
     val backupManager: BackupManager by lazy {
         BackupManager(context.contentResolver, repository, settingsRepository)
     }
+    val autoBackup: AutoBackup by lazy { AutoBackup(context, backupManager, repository, settingsRepository) }
 
     /** Re-arms reminders and the daily check-in, and adds any due repeating entries. */
     suspend fun rearmEverything() {
@@ -57,6 +59,10 @@ class DailyTrackerApp : Application() {
         val c = container
         c.appScope.launch {
             runCatching { c.rearmEverything() }
+            runCatching {
+                val s = c.settingsRepository.current()
+                c.autoBackup.schedule(s.backupFrequency, s.backupUri != null, replace = false)
+            }
             // Keep the home-screen widget in step with what's in the app.
             val today = LocalDate.now().toEpochDay()
             combine(

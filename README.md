@@ -17,7 +17,7 @@ App ID: `com.allenpeter.dailytracker` · targets Android 16 (API 36) · runs on 
 | **Daybook** | 7 days / This month / All time, balance card with money in/out, **monthly budget** with warnings, **insight** ("You've spent 12% less than this time last month"), daily average, where your money went (category bars), history by day. |
 | **Add entry** | Expense/Income switch, big amount, number pad, 12 expense / 7 income categories, date, **paid with** (cash, card, bank, wallet/UPI), **repeats** (weekly/monthly/yearly — rent and salary are added automatically), note. |
 | **Search** | Finds tasks, notes and categories. |
-| **Settings** | Light/Dark/Auto, 5 accent colours, currency, budget, reminders, **app lock** (fingerprint / screen lock), add home-screen widget, backup/restore, CSV export, erase, privacy policy. |
+| **Settings** | Light/Dark/Auto, 5 accent colours, currency, budget, reminders, **app lock** (fingerprint / screen lock), add home-screen widget, **WhatsApp-style backup** (pick a Google Drive file once → Back up now + automatic daily/weekly/monthly), restore, CSV export, erase, privacy policy. |
 | **Widget** | "Today" widget: tasks done, spent today, + Task and + Money buttons. |
 
 Also: long-press app-icon shortcuts (Add task / Add money), adaptive + themed icon, edge-to-edge, predictive back,

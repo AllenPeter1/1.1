@@ -31,7 +31,7 @@ android {
         targetSdk = 36
         // Every Play upload needs a higher versionCode; the GitHub workflow passes its run number.
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "1.1.0"
+        versionName = "1.2.0"
     }
 
     signingConfigs {
@@ -120,6 +120,7 @@ dependencies {
 
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
