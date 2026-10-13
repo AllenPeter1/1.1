@@ -94,6 +94,20 @@ android {
     }
 }
 
+// The built-in voice engine + voices (~75 MB) aren't kept in git. If they're missing, download them
+// before anything else runs, so the build works even if the workflow step is missing or skipped.
+val voiceLib = file("libs/sherpa-onnx-1.13.8.aar")
+val voiceModel = file("src/main/assets/voices/jenny/model.onnx")
+val fetchVoice by tasks.registering(Exec::class) {
+    description = "Downloads Daysum's built-in voice (scripts/fetch-voice.sh)."
+    workingDir = rootProject.projectDir
+    commandLine("bash", "scripts/fetch-voice.sh")
+    onlyIf { !voiceLib.exists() || !voiceModel.exists() }
+}
+tasks.configureEach {
+    if (name != "fetchVoice" && name != "clean" && !name.startsWith("prepareKotlinBuildScriptModel")) dependsOn(fetchVoice)
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
