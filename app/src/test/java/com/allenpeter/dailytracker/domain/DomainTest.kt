@@ -503,7 +503,7 @@ class ConversationTest {
     private fun ask(s: String, ctx: Question? = null) = (SmartInput.parse(s, today, now, ctx) as? SmartResult.Ask)?.question
 
     @Test fun reportsAreQuestionsNotTasks() {
-        assertEquals(Question.Summary(AskPeriod.WEEK), ask("overall summary"))
+        assertEquals(Question.Summary(AskPeriod.MONTH), ask("overall summary"))
         assertEquals(Question.Summary(AskPeriod.WEEK), ask("weekly report"))
         assertEquals(Question.Summary(AskPeriod.MONTH), ask("monthly report"))
         assertEquals(Question.Summary(AskPeriod.MONTH), ask("give me this month's summary"))
@@ -549,5 +549,33 @@ class BreakUpTest {
         assertEquals(Question.TopCategories(AskPeriod.WEEK), ask("give me the break up", Question.Spent(AskPeriod.WEEK, null)))
         assertEquals(Question.Help, ask("give me something nice"))
         assertTrue(SmartInput.parse("meeting scheduled on Thursday", today, now) is SmartResult.AddTask)
+    }
+}
+
+class SpokenNumbersTest {
+    private val today = LocalDate.of(2026, 10, 13)
+    private val now = java.time.LocalTime.of(9, 0)
+    private fun p(s: String, ctx: Question? = null) = SmartInput.parse(s, today, now, ctx)
+
+    @Test fun words() {
+        assertEquals("income 1000", NumberWords.normalize("income thousand"))
+        assertEquals("2500 for rent", NumberWords.normalize("two thousand five hundred for rent"))
+        assertEquals("150000", NumberWords.normalize("1.5 lakh"))
+        assertEquals("coffee 50", NumberWords.normalize("coffee fifty"))
+        assertEquals("call one person", NumberWords.normalize("call one person"))
+        assertEquals("lunch 32", NumberWords.normalize("lunch 32"))
+        assertEquals("2000 salary", NumberWords.normalize("2 thousand salary"))
+    }
+
+    @Test fun spokenEntries() {
+        (p("income thousand") as SmartResult.AddMoney).let { assertEquals(TxType.INCOME, it.type); assertEquals(100000, it.amountCents) }
+        (p("spent two hundred fifty on groceries") as SmartResult.AddMoney).let { assertEquals(25000, it.amountCents) }
+        (p("schedule a task for tomorrow morning 10:00 a.m.") as SmartResult.AddTask).let {
+            assertEquals("Reminder", it.text); assertEquals(today.plusDays(1), it.day); assertEquals(java.time.LocalTime.of(10, 0), it.time)
+        }
+        (p("create a task to call the bank tomorrow evening 6 pm") as SmartResult.AddTask).let {
+            assertEquals("Call the bank", it.text); assertEquals(java.time.LocalTime.of(18, 0), it.time)
+        }
+        assertEquals(Question.Spent(AskPeriod.MONTH, null), (p("what is my overall expense") as SmartResult.Ask).question)
     }
 }

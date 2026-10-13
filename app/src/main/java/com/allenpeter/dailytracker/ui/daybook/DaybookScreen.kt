@@ -2,6 +2,14 @@ package com.allenpeter.dailytracker.ui.daybook
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -296,47 +304,147 @@ private fun BudgetCard(insight: MonthInsight, currency: String, onEdit: () -> Un
     }
 }
 
-/** Money in and out for the last 6 months, side by side; this month highlighted. */
+/**
+ * Spending trend for the last 6 months: a smooth line with a soft fill, a dashed average line,
+ * and a dotted projection of where this month will land at the current pace. Tap a month to
+ * see its money in, money out and what was saved.
+ */
 @Composable
 private fun TrendCard(months: List<MonthTotal>, currency: String) {
     val c = Tracker.colors
-    val max = months.maxOf { maxOf(it.incomeCents, it.expenseCents) }.coerceAtLeast(1)
-    val avg = MonthlyTrend.averageSpend(months)
+    val today = remember { java.time.LocalDate.now() }
     val current = months.last()
-    val inColor = c.income
-    val outColor = c.expense
-    val track = c.card2
+    // Where this month ends if spending continues at the same pace.
+    val projected = if (today.dayOfMonth >= 3 && current.expenseCents > 0) {
+        current.expenseCents * today.lengthOfMonth() / today.dayOfMonth
+    } else {
+        current.expenseCents
+    }
+    val avg = MonthlyTrend.averageSpend(months)
+    val top = maxOf(months.maxOf { maxOf(it.expenseCents, it.incomeCents) }, projected, avg ?: 0L).coerceAtLeast(1)
+    var selected by rememberSaveable { mutableStateOf(months.lastIndex) }
+    val sel = months[selected.coerceIn(0, months.lastIndex)]
+    val saved = sel.incomeCents - sel.expenseCents
+    val line = MaterialTheme.colorScheme.primary
+    val incomeColor = c.income
+    val grid = c.line
+    val faint = c.faint
+    val surface = c.card
+
     AppCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Last 6 months", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            LegendDot(inColor, "In")
-            Spacer(Modifier.width(12.dp))
-            LegendDot(outColor, "Out")
+        // Headline: the selected month's result, in one glance.
+        val monthName = sel.month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
+        Text(
+            if (selected == months.lastIndex) "This month" else monthName,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                (if (saved >= 0) "Saved " else "Overspent ") + Money.format(kotlin.math.abs(saved), currency),
+                style = MaterialTheme.typography.titleLarge,
+                color = if (saved >= 0) c.income else c.expense,
+                modifier = Modifier.weight(1f),
+            )
         }
+        Text(
+            "In ${Money.format(sel.incomeCents, currency)} · Out ${Money.format(sel.expenseCents, currency)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(14.dp))
+
         val summary = months.joinToString("; ") {
             "${it.month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())}: in ${Money.format(it.incomeCents, currency)}, out ${Money.format(it.expenseCents, currency)}"
         }
         Canvas(
             Modifier
                 .fillMaxWidth()
-                .height(120.dp)
-                .semantics { contentDescription = summary },
+                .height(150.dp)
+                .semantics { contentDescription = summary }
+                .pointerInput(months.size) {
+                    detectTapGestures { pos ->
+                        val slot = size.width / months.size.toFloat()
+                        selected = (pos.x / slot).toInt().coerceIn(0, months.lastIndex)
+                    }
+                },
         ) {
             val slot = size.width / months.size
-            val barW = (slot * 0.26f).coerceAtMost(14.dp.toPx())
-            val gap = 3.dp.toPx()
-            val r = CornerRadius(barW / 2, barW / 2)
-            months.forEachIndexed { i, m ->
-                val cx = slot * i + slot / 2
-                fun bar(x: Float, cents: Long, color: androidx.compose.ui.graphics.Color) {
-                    drawRoundRect(track, Offset(x, 0f), Size(barW, size.height), r)
-                    val h = (cents.toFloat() / max) * size.height
-                    if (h > 0f) drawRoundRect(color, Offset(x, size.height - h), Size(barW, h), r)
+            val padTop = 10.dp.toPx()
+            val h = size.height - padTop
+            fun x(i: Int) = slot * i + slot / 2
+            fun y(cents: Long) = padTop + h - (cents.toFloat() / top) * h
+
+            // Soft horizontal guides.
+            for (g in 1..3) {
+                val gy = padTop + h * g / 4f
+                drawLine(grid, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+            }
+
+            // Selected month highlight.
+            drawRoundRect(line.copy(alpha = 0.08f), Offset(slot * selected + 4.dp.toPx(), 0f), Size(slot - 8.dp.toPx(), size.height), CornerRadius(12.dp.toPx()))
+
+            // Smooth spending curve (Catmull-Rom style through each month).
+            val pts = months.mapIndexed { i, m -> Offset(x(i), y(m.expenseCents)) }
+            fun smooth(points: List<Offset>): Path = Path().apply {
+                moveTo(points.first().x, points.first().y)
+                for (i in 1 until points.size) {
+                    val p0 = points[maxOf(i - 2, 0)]
+                    val p1 = points[i - 1]
+                    val p2 = points[i]
+                    val p3 = points[minOf(i + 1, points.lastIndex)]
+                    cubicTo(
+                        p1.x + (p2.x - p0.x) / 6f, p1.y + (p2.y - p0.y) / 6f,
+                        p2.x - (p3.x - p1.x) / 6f, p2.y - (p3.y - p1.y) / 6f,
+                        p2.x, p2.y,
+                    )
                 }
-                val alpha = if (i == months.lastIndex) 1f else 0.55f
-                bar(cx - barW - gap / 2, m.incomeCents, inColor.copy(alpha = alpha))
-                bar(cx + gap / 2, m.expenseCents, outColor.copy(alpha = alpha))
+            }
+            val curve = smooth(pts)
+            val fill = Path().apply {
+                addPath(curve)
+                lineTo(pts.last().x, size.height)
+                lineTo(pts.first().x, size.height)
+                close()
+            }
+            drawPath(fill, Brush.verticalGradient(listOf(line.copy(alpha = 0.28f), line.copy(alpha = 0f))))
+            drawPath(curve, line, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
+
+            // Income as a light dotted line, for context.
+            val inPts = months.mapIndexed { i, m -> Offset(x(i), y(m.incomeCents)) }
+            if (months.any { it.incomeCents > 0 }) {
+                drawPath(
+                    smooth(inPts),
+                    incomeColor.copy(alpha = 0.7f),
+                    style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 5.dp.toPx())), cap = StrokeCap.Round),
+                )
+            }
+
+            // Average monthly spend.
+            if (avg != null) {
+                val ay = y(avg)
+                drawLine(faint, Offset(0f, ay), Offset(size.width, ay), strokeWidth = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx())))
+            }
+
+            // This month's projection: dotted from today's spend up to the expected month-end.
+            if (projected > current.expenseCents) {
+                val cx = x(months.lastIndex)
+                drawLine(
+                    line.copy(alpha = 0.6f),
+                    Offset(cx, y(current.expenseCents)),
+                    Offset(cx, y(projected)),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 6.dp.toPx())),
+                )
+                drawCircle(line.copy(alpha = 0.35f), radius = 4.dp.toPx(), center = Offset(cx, y(projected)))
+            }
+
+            // Points; the selected one is larger.
+            pts.forEachIndexed { i, p ->
+                val r = if (i == selected) 6.dp.toPx() else 3.5.dp.toPx()
+                drawCircle(surface, radius = r + 2.dp.toPx(), center = p)
+                drawCircle(line, radius = r, center = p)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -345,19 +453,42 @@ private fun TrendCard(months: List<MonthTotal>, currency: String) {
                 Text(
                     m.month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (i == months.lastIndex) MaterialTheme.colorScheme.onSurface else c.faint,
-                    fontWeight = if (i == months.lastIndex) FontWeight.Bold else FontWeight.Normal,
+                    color = if (i == selected) MaterialTheme.colorScheme.primary else c.faint,
+                    fontWeight = if (i == selected) FontWeight.Bold else FontWeight.Normal,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.weight(1f),
                 )
             }
         }
-        if (avg != null) {
-            Spacer(Modifier.height(10.dp))
-            val diff = current.expenseCents - avg
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            LegendDot(line, "Spending")
+            Spacer(Modifier.width(12.dp))
+            LegendDot(incomeColor, "Income")
+            if (avg != null) {
+                Spacer(Modifier.width(12.dp))
+                LegendDot(faint, "Average")
+            }
+        }
+        if (avg != null || projected > current.expenseCents) {
+            Spacer(Modifier.height(8.dp))
             Text(
-                "You usually spend ${Money.format(avg, currency)} a month. " +
-                    if (diff <= 0) "This month is ${Money.format(-diff, currency)} under that so far." else "This month is already ${Money.format(diff, currency)} over.",
+                buildString {
+                    if (projected > current.expenseCents) append("At this pace you'll spend about ${Money.format(projected, currency)} this month")
+                    if (avg != null) {
+                        if (isNotEmpty()) append(" — ")
+                        val diff = projected - avg
+                        append(
+                            when {
+                                diff > avg / 20 -> "${Money.format(diff, currency)} more than usual."
+                                diff < -avg / 20 -> "${Money.format(-diff, currency)} less than usual."
+                                else -> "about your usual."
+                            },
+                        )
+                    } else {
+                        append(".")
+                    }
+                }.replaceFirstChar { it.uppercase() },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

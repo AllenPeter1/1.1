@@ -263,8 +263,17 @@ fun SettingsScreen() {
                     "Allow SMS once — card, bank and UPI messages become entries",
                 ) { dialog = SettingsDialog.SMS_INFO }
             }
+            SwitchRow(
+                Icons.Rounded.RecordVoiceOver,
+                "Talk back",
+                if (s.speakReplies) "Yes — the assistant answers out loud" else "No — answers are shown on screen only",
+                checked = s.speakReplies,
+                onCheckedChange = vm::setSpeakReplies,
+            )
             val voiceFailed = remember(resumes, dialog) { vm.builtInVoiceFailed() }
-            if (voiceFailed) {
+            if (!s.speakReplies) {
+                // Nothing else to set up when the assistant doesn't talk.
+            } else if (voiceFailed) {
                 SettingRow(
                     Icons.Rounded.Tune,
                     "Assistant voice",
@@ -284,6 +293,17 @@ fun SettingsScreen() {
             ) {
                 vm.loadVoices()
                 dialog = SettingsDialog.VOICE
+            }
+            if (s.speakReplies) {
+                val problem = remember(resumes, dialog) { vm.voiceProblem() }
+                SettingRow(
+                    Icons.Rounded.PlayArrow,
+                    "Test the voice",
+                    problem ?: "Plays a short sentence. Can't hear it? Turn up the media volume.",
+                ) {
+                    if (vm.mediaMuted()) messenger.show("Media volume is off. Turn it up, then test again.")
+                    vm.previewVoice(s.voiceName ?: vm.defaultVoiceId(), s.speechRate)
+                }
             }
         }
 

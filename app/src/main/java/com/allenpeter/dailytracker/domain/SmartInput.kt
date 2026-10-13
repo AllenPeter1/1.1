@@ -128,7 +128,7 @@ object SmartInput {
         now: LocalTime = LocalTime.now(),
         context: Question? = null,
     ): SmartResult {
-        val original = input.trim().replace(Regex("\\s+"), " ")
+        val original = NumberWords.normalize(input.trim().replace(Regex("\\s+"), " "))
         if (original.isEmpty()) return SmartResult.Empty
         val lower = original.lowercase()
         if (context != null) followUp(lower, context, today)?.let { return SmartResult.Ask(it) }
@@ -137,7 +137,12 @@ object SmartInput {
         val w = Work(original)
 
         // Leading filler: "remind me to …", "add task …", "I need to …".
-        w.cutFirst(Regex("^(please\\s+)?(remind me (to|about|that)|i need to|i have to|i must|don'?t forget to|add (a )?task( to)?|new task|to ?do:?|task:?)\\s+"))
+        w.cutFirst(
+            Regex(
+                "^(please\\s+)?(remind me (to|about|that)|i need to|i have to|i must|don'?t forget to|" +
+                    "(add|create|schedule|set|make) (a |an |new )?(task|reminder|to ?do)( for| to| about| on)?|new task|to ?do:?|task:?)(\\s+|$)",
+            ),
+        )
 
         // List tag and importance.
         var list: String? = null
@@ -199,6 +204,9 @@ object SmartInput {
                     day = today
                 }
             }
+        } else {
+            // "tomorrow morning 10 am": the clock time wins; drop the leftover part-of-day word.
+            w.cutAll(Regex("\\b(in the\\s+|this\\s+)?(morning|afternoon|evening|night)\\b"))
         }
 
         // Date.
@@ -294,7 +302,7 @@ object SmartInput {
         val taskDay = day
             ?: dayOfMonth?.let { futureDayOfMonth(today, it) }
             ?: time?.let { if (it.isAfter(now)) today else today.plusDays(1) }
-        val text = tidy(w.text(), stripFillers = false).ifBlank { tidy(original, false) }
+        val text = tidy(w.text(), stripFillers = false).ifBlank { "Reminder" }
         return SmartResult.AddTask(
             text = text,
             day = taskDay,
@@ -327,6 +335,7 @@ object SmartInput {
         Regex("\\b(this month|month|monthly)\\b").containsMatchIn(q) -> AskPeriod.MONTH
         Regex("\\b(this week|week|weekly)\\b").containsMatchIn(q) -> AskPeriod.WEEK
         Regex("\\b(today|daily|so far today)\\b").containsMatchIn(q) -> AskPeriod.TODAY
+        Regex("\\b(overall|total|in total|altogether|so far)\\b").containsMatchIn(q) -> AskPeriod.MONTH
         else -> null
     }
 

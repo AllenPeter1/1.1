@@ -70,6 +70,15 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     fun loadVoices() = c.speaker.allVoices { _voices.value = it }
     fun defaultVoiceId(): String? = if (c.speaker.builtIn.isAvailable()) com.allenpeter.dailytracker.data.BuiltInVoice.DEFAULT_ID else null
     fun hasGoogleVoices(): Boolean = c.speaker.hasGoogleEngine()
+    fun mediaMuted(): Boolean = runCatching {
+        val am = c.context.getSystemService(android.media.AudioManager::class.java)
+        am != null && am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0
+    }.getOrDefault(false)
+
+    /** A short note if the built-in voice reported a problem (shown under "Test the voice"). */
+    fun voiceProblem(): String? = com.allenpeter.dailytracker.data.VoiceGuard.lastError(c.context)
+        ?.let { "Last problem: $it — your phone's voice was used instead." }
+
     fun builtInVoiceFailed(): Boolean = c.speaker.builtIn.isAvailable() && !c.speaker.builtInReady()
     fun retryBuiltInVoice() = com.allenpeter.dailytracker.data.VoiceGuard.reset(c.context)
     fun setVoice(name: String?, rate: Float) = act { settingsRepository.setVoice(name, rate) }

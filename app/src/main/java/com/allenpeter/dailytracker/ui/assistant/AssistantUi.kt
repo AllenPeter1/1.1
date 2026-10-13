@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -103,6 +105,21 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
     private val _chat = MutableStateFlow<List<AssistantReply>>(emptyList())
     /** The conversation shown in the assistant sheet; empty = sheet closed. */
     val chat: StateFlow<List<AssistantReply>> = _chat.asStateFlow()
+
+    /** "Talk back": Yes = replies are spoken, No = shown only. */
+    val speakReplies: StateFlow<Boolean> = c.settingsRepository.settings.map { it.speakReplies }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    fun setSpeakReplies(on: Boolean) {
+        if (!on) c.speaker.stop()
+        viewModelScope.launch { c.settingsRepository.setSpeakReplies(on) }
+    }
+
+    /** True when the phone's media volume is at zero (the voice would be silent). */
+    fun mediaMuted(): Boolean = runCatching {
+        val am = c.context.getSystemService(android.media.AudioManager::class.java)
+        am != null && am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) == 0
+    }.getOrDefault(false)
 
     private val _thinking = MutableStateFlow(false)
     val thinking: StateFlow<Boolean> = _thinking.asStateFlow()
@@ -236,6 +253,8 @@ private fun suggestionsFor(q: Question?): List<String> = when (q) {
 fun AssistantSheet(
     chat: List<AssistantReply>,
     thinking: Boolean,
+    speakOn: Boolean,
+    onToggleSpeak: () -> Unit,
     onDismiss: () -> Unit,
     onUndo: (AssistantReply) -> Unit,
     onEdit: (AssistantReply) -> Unit,
@@ -275,6 +294,28 @@ fun AssistantSheet(
                 }
                 Spacer(Modifier.width(10.dp))
                 Text("Daysum assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                // Talk back: Yes / No, right where you need it.
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (speakOn) MaterialTheme.colorScheme.primaryContainer else c.card2)
+                        .clickable(onClickLabel = if (speakOn) "Turn talk back off" else "Turn talk back on", onClick = onToggleSpeak)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (speakOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                        contentDescription = null,
+                        tint = if (speakOn) MaterialTheme.colorScheme.primary else c.faint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (speakOn) "Talk back: Yes" else "Talk back: No",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (speakOn) MaterialTheme.colorScheme.primary else c.faint,
+                    )
+                }
             }
 
             LazyColumn(

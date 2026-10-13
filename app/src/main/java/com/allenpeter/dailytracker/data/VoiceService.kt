@@ -15,7 +15,27 @@ import java.io.File
  */
 class VoiceService : Service() {
 
-    private val voice by lazy { BuiltInVoice(applicationContext) }
+    private val voice by lazy {
+        BuiltInVoice(applicationContext).also { v -> v.onFailure = { text, _ -> idle.post { fallback(text) } } }
+    }
+
+    /** The phone's own voice, used only if the built-in one can't speak. */
+    private var phoneTts: android.speech.tts.TextToSpeech? = null
+
+    private fun fallback(text: String) {
+        val existing = phoneTts
+        if (existing != null) {
+            existing.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "daysum-fallback")
+            return
+        }
+        var created: android.speech.tts.TextToSpeech? = null
+        created = android.speech.tts.TextToSpeech(applicationContext) { status ->
+            if (status == android.speech.tts.TextToSpeech.SUCCESS) {
+                created?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "daysum-fallback")
+            }
+        }
+        phoneTts = created
+    }
     private val idle = Handler(Looper.getMainLooper())
     private val stopWhenIdle = Runnable { stopSelf() }
 
@@ -30,7 +50,10 @@ class VoiceService : Service() {
                 }
             }
             ACTION_WARM_UP -> voice.warmUp(intent.getStringExtra(EXTRA_VOICE))
-            ACTION_STOP -> voice.stop()
+            ACTION_STOP -> {
+                voice.stop()
+                runCatching { phoneTts?.stop() }
+            }
         }
         // Free the memory (~60 MB) a while after the last answer.
         idle.removeCallbacks(stopWhenIdle)
@@ -41,6 +64,7 @@ class VoiceService : Service() {
     override fun onDestroy() {
         idle.removeCallbacks(stopWhenIdle)
         runCatching { voice.stop() }
+        runCatching { phoneTts?.shutdown() }
         super.onDestroy()
     }
 
@@ -83,5 +107,16 @@ object VoiceGuard {
     }
 
     /** "Try the built-in voice again" in Settings. */
-    fun reset(context: Context) = loaded(context)
+    fun reset(context: Context) {
+        loaded(context)
+        runCatching { File(context.filesDir, "$FILE.error").delete() }
+    }
+
+    fun recordError(context: Context, message: String) {
+        runCatching { File(context.filesDir, "$FILE.error").writeText(message.take(200)) }
+    }
+
+    /** The last problem the built-in voice reported, for Settings; null if none. */
+    fun lastError(context: Context): String? =
+        runCatching { File(context.filesDir, "$FILE.error").readText().ifBlank { null } }.getOrNull()
 }

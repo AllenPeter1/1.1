@@ -42,6 +42,9 @@ class BuiltInVoice(private val context: Context) {
         worker.execute { runCatching { engine(opt.pack) } }
     }
 
+    /** Called (on the voice thread) when the built-in voice can't speak, so the caller can fall back. */
+    var onFailure: ((text: String, error: Throwable) -> Unit)? = null
+
     fun speak(text: String, id: String?, speed: Float) {
         val opt = option(id) ?: return
         val my = generation.incrementAndGet()
@@ -56,6 +59,8 @@ class BuiltInVoice(private val context: Context) {
                 }
             } catch (e: Throwable) {
                 Log.w(TAG, "Built-in voice failed", e)
+                VoiceGuard.recordError(context, e.message ?: e.javaClass.simpleName)
+                onFailure?.invoke(text, e)
             }
         }
     }
@@ -117,7 +122,8 @@ class BuiltInVoice(private val context: Context) {
             runCatching { t.release() }
         }
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            // Media volume: the volume people actually turn up. (The "assistant" stream is silent on some phones.)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
         val format = AudioFormat.Builder()

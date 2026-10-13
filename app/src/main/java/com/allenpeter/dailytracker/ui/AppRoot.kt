@@ -176,6 +176,18 @@ fun AppRoot(
     val assistantVm = appViewModel { c, _ -> AssistantViewModel(c) }
     val chat by assistantVm.chat.collectAsStateWithLifecycle()
     val thinking by assistantVm.thinking.collectAsStateWithLifecycle()
+    val speakOn by assistantVm.speakReplies.collectAsStateWithLifecycle()
+
+    /** Speaks the reply (if Talk back is on) and warns once if the media volume is at zero. */
+    var warnedMuted by remember { mutableStateOf(false) }
+    fun say(r: AssistantReply) {
+        if (!speakOn) return
+        assistantVm.speak(r)
+        if (!warnedMuted && assistantVm.mediaMuted()) {
+            warnedMuted = true
+            messenger.show("Media volume is off. Turn it up to hear Daysum's reply.")
+        }
+    }
     /** True once the user spoke in this conversation: then replies are read aloud too. */
     var voiceChat by remember { mutableStateOf(false) }
     val taskLists by assistantVm.lists.collectAsStateWithLifecycle()
@@ -200,7 +212,7 @@ fun AppRoot(
             voiceChat = true
             assistantVm.handle(text, SmsCapture.SOURCE_VOICE, LocalDate.now(), showSheet = true) { r ->
                 afterAdd(r, viaSheet = true)
-                assistantVm.speak(r)
+                say(r)
             }
         },
         onProblem = { messenger.show(it) },
@@ -357,6 +369,11 @@ fun AppRoot(
             AssistantSheet(
                 chat = chat,
                 thinking = thinking,
+                speakOn = speakOn,
+                onToggleSpeak = {
+                    assistantVm.setSpeakReplies(!speakOn)
+                    haptic.tick()
+                },
                 onDismiss = {
                     assistantVm.dismiss()
                     voiceChat = false
@@ -380,7 +397,7 @@ fun AppRoot(
                 onSend = { text ->
                     assistantVm.handle(text, SmsCapture.SOURCE_QUICK, LocalDate.now(), showSheet = true) { r ->
                         afterAdd(r, viaSheet = true)
-                        if (voiceChat) assistantVm.speak(r)
+                        if (voiceChat) say(r)
                     }
                 },
             )

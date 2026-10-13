@@ -130,8 +130,8 @@ class SettingsRepository(private val context: Context) {
                 lastBackupItems = p[Keys.lastBackupItems] ?: 0,
                 backupError = p[Keys.backupError],
                 smsAuto = p[Keys.smsAuto] ?: false,
-                // Always on: the assistant answers aloud, the Sunday summary and budget alerts are core features.
-                speakReplies = true,
+                // The Sunday summary and budget alerts are always on; talking back is the user's choice (Yes by default).
+                speakReplies = p[Keys.speakReplies] ?: true,
                 voiceName = p[Keys.voiceName],
                 speechRate = p[Keys.speechRate] ?: 1.0f,
                 weeklySummary = true,
