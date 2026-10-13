@@ -23,6 +23,9 @@ jobs:
 
       - run: chmod +x gradlew
 
+      - name: Get the built-in voice (engine + voices, not stored in git)
+        run: bash scripts/fetch-voice.sh
+
       - name: Restore upload key from secrets
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

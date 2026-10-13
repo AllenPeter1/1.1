@@ -12,6 +12,7 @@ import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
 import com.allenpeter.dailytracker.domain.SmartInput
 import com.allenpeter.dailytracker.domain.SmartResult
+import com.allenpeter.dailytracker.domain.Spoken
 import com.allenpeter.dailytracker.domain.TxType
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -29,6 +30,10 @@ data class AssistantReply(
     val entryId: Long? = null,
     /** Set when a task was added, so the card can offer "Edit". */
     val taskId: Long? = null,
+    /** The same reply in words that sound natural when read aloud ("32 dirhams", no symbols). */
+    val spoken: String = reply,
+    /** The question this answered, so follow-ups ("what about last week?") keep the topic. */
+    val question: Question? = null,
 ) {
     enum class Kind { TASK, EXPENSE, INCOME, ANSWER, NOT_UNDERSTOOD }
 }
@@ -47,10 +52,12 @@ class Assistant(
         source: String,
         defaultTaskDay: LocalDate? = LocalDate.now(),
         today: LocalDate = LocalDate.now(),
+        context: Question? = null,
     ): AssistantReply {
         val heard = input.trim()
         val currency = settingsRepository.current().currencyCode
         fun money(c: Long) = Money.format(c, currency)
+        fun say(c: Long) = Spoken.money(c, currency)
 
         // A pasted or shared bank SMS.
         if (heard.length > 40) {
@@ -69,7 +76,7 @@ class Assistant(
                     externalId = BankSms.fingerprint(null, heard, 0),
                 )
                 val id = repository.addFromSms(entity)
-                    ?: return AssistantReply(heard, "That SMS was already added.", AssistantReply.Kind.ANSWER)
+                    ?: return AssistantReply(heard, "That SMS was already added.", AssistantReply.Kind.ANSWER, spoken = "That message is already in your Daybook.")
                 val what = if (sms.type == TxType.INCOME) "income" else "expense"
                 return AssistantReply(
                     heard = heard,
@@ -77,12 +84,23 @@ class Assistant(
                     kind = if (sms.type == TxType.INCOME) AssistantReply.Kind.INCOME else AssistantReply.Kind.EXPENSE,
                     undo = { repository.getTx(id)?.let { repository.deleteTx(it) } },
                     entryId = id,
+                    spoken = if (sms.type == TxType.INCOME) {
+                        "Got it. ${say(sms.amountCents)} received" + (sms.merchant?.let { " from $it" } ?: "") + "."
+                    } else {
+                        "Got it. ${say(sms.amountCents)}" + (sms.merchant?.let { " at $it" } ?: "") +
+                            ", for ${short(sms.type, sms.category).lowercase()}."
+                    },
                 )
             }
         }
 
-        return when (val r = SmartInput.parse(heard, today)) {
-            SmartResult.Empty -> AssistantReply(heard, "Sorry, I didn't catch that. Try \"coffee 15\" or \"call mom tomorrow 6pm\".", AssistantReply.Kind.NOT_UNDERSTOOD)
+        return when (val r = SmartInput.parse(heard, today, java.time.LocalTime.now(), context)) {
+            SmartResult.Empty -> AssistantReply(
+                heard,
+                "Sorry, I didn't catch that. Try \"coffee 15\" or \"call mom tomorrow 6pm\".",
+                AssistantReply.Kind.NOT_UNDERSTOOD,
+                spoken = "Sorry, I didn't catch that. You can say something like, coffee 15.",
+            )
 
             is SmartResult.AddTask -> {
                 val day = r.day ?: defaultTaskDay
@@ -108,6 +126,17 @@ class Assistant(
                     kind = AssistantReply.Kind.TASK,
                     undo = { repository.getTask(id)?.let { repository.deleteTask(it) } },
                     taskId = id,
+                    spoken = buildString {
+                        append("Okay, I've added ").append(task.text)
+                        day?.let { append(", ").append(spokenDay(it, today)) }
+                        r.time?.let { t ->
+                            append(" at ").append(
+                                t.format(DateTimeFormatter.ofPattern(if (t.minute == 0) "h a" else "h:mm a", Locale.ENGLISH)),
+                            )
+                        }
+                        if (r.repeat != Repeat.NONE) append(", ").append(r.repeat.adjective.lowercase())
+                        append(".")
+                    },
                 )
             }
 
@@ -135,10 +164,22 @@ class Assistant(
                     kind = if (r.type == TxType.INCOME) AssistantReply.Kind.INCOME else AssistantReply.Kind.EXPENSE,
                     undo = { repository.getTx(id)?.let { repository.deleteTx(it) } },
                     entryId = id,
+                    spoken = if (r.type == TxType.INCOME) {
+                        "Nice. ${say(r.amountCents)} income added."
+                    } else {
+                        "Got it. ${say(r.amountCents)} for ${short(r.type, r.category).lowercase()}" +
+                            (if (r.day != today) ", ${spokenDay(r.day, today)}" else "") + "."
+                    },
                 )
             }
 
-            is SmartResult.Ask -> AssistantReply(heard, answer(r.question, today, ::money), AssistantReply.Kind.ANSWER)
+            is SmartResult.Ask -> AssistantReply(
+                heard,
+                answer(r.question, today, ::money),
+                AssistantReply.Kind.ANSWER,
+                spoken = answer(r.question, today, ::say),
+                question = r.question,
+            )
         }
     }
 
@@ -164,6 +205,56 @@ class Assistant(
                 else -> "You're ${money(-b.leftCents)} over this month's budget."
             }
         }
+        is Question.Summary -> {
+            val range = q.period.range(today)
+            val spent = repository.spentOnce(range)
+            val earned = repository.earnedOnce(range)
+            val before = repository.spentOnce(q.period.previous(today))
+            val cats = repository.spentByCategory(range).take(3)
+            val done = repository.tasksDoneBetween(range)
+            val due = repository.tasksDueBetween(range)
+            val streak = settingsRepository.current().streak.shownOn(today.toEpochDay())
+            buildString {
+                append(q.period.heading).append(": ")
+                if (spent == 0L && earned == 0L) {
+                    append("no money logged yet.")
+                } else {
+                    append("you spent ").append(money(spent))
+                    change(spent, before)?.let { append(", ").append(it).append(" ").append(q.period.previousLabel) }
+                    if (earned > 0) append(", and received ").append(money(earned))
+                    append(".")
+                }
+                if (cats.isNotEmpty()) {
+                    append("\nMost went to ")
+                    append(listText(cats.map { "${short(TxType.EXPENSE, it.category)} ${money(it.total)}" }))
+                    append(".")
+                }
+                if (due > 0) append("\nTasks: $done of $due done.")
+                if (streak >= 2) append("\n$streak-day streak. Keep it going!")
+            }
+        }
+        is Question.TopCategories -> {
+            val cats = repository.spentByCategory(q.period.range(today))
+            val total = cats.sumOf { it.total }
+            if (cats.isEmpty() || total == 0L) {
+                "No spending logged ${q.period.label}."
+            } else {
+                "${q.period.heading}, most went to " + listText(
+                    cats.take(3).map { "${short(TxType.EXPENSE, it.category)} ${money(it.total)} (${it.total * 100 / total}%)" },
+                ) + "."
+            }
+        }
+        is Question.Compare -> {
+            val now = repository.spentOnce(q.period.range(today))
+            val before = repository.spentOnce(q.period.previous(today))
+            when {
+                now == 0L && before == 0L -> "No spending ${q.period.label} or ${q.period.previousLabel} to compare."
+                before == 0L -> "${q.period.heading} you spent ${money(now)}. Nothing was logged ${q.period.previousLabel}."
+                else -> "${q.period.heading} you spent ${money(now)}, ${change(now, before)} ${q.period.previousLabel} (${money(before)})."
+            }
+        }
+        Question.Help -> "I can add tasks and money, and answer things like: weekly report, how much did I spend this week, " +
+            "where did my money go, compare with last month, what's my balance, or what are my tasks tomorrow."
         is Question.Tasks -> {
             val open = repository.tasksOn(q.day, includeOpenPast = q.day == today).filter { !it.done }
             val label = if (q.day == today) "today" else Dates.relativeDayLabel(q.day, today).lowercase()
@@ -177,6 +268,31 @@ class Assistant(
                 }
             }
         }
+    }
+
+    /** "18% less than" / "12% more than" / "about the same as"; null when there's nothing to compare. */
+    private fun change(now: Long, before: Long): String? {
+        if (before <= 0L) return null
+        val pct = ((now - before) * 100 / before).toInt()
+        return when {
+            pct <= -1 -> "${-pct}% less than"
+            pct >= 1 -> "$pct% more than"
+            else -> "about the same as"
+        }
+    }
+
+    private fun listText(items: List<String>): String = when (items.size) {
+        0 -> ""
+        1 -> items[0]
+        else -> items.dropLast(1).joinToString(", ") + " and " + items.last()
+    }
+
+    /** "today", "tomorrow", "on Friday 16 October" — words a voice reads well. */
+    private fun spokenDay(day: LocalDate, today: LocalDate): String = when (day) {
+        today -> "today"
+        today.plusDays(1) -> "tomorrow"
+        today.minusDays(1) -> "yesterday"
+        else -> "on " + day.format(DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH))
     }
 
     private fun short(type: TxType, category: String): String =

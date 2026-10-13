@@ -84,7 +84,6 @@ import com.allenpeter.dailytracker.ui.assistant.AssistantController
 import com.allenpeter.dailytracker.ui.assistant.AssistantSheet
 import com.allenpeter.dailytracker.ui.assistant.AssistantViewModel
 import com.allenpeter.dailytracker.ui.assistant.LocalAssistant
-import com.allenpeter.dailytracker.ui.assistant.rememberSpeaker
 import com.allenpeter.dailytracker.ui.assistant.rememberSpeechInput
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Mic
@@ -175,10 +174,11 @@ fun AppRoot(
     // ---- Assistant: typed quick add, voice, shared / pasted SMS ----
     val context = LocalContext.current
     val assistantVm = appViewModel { c, _ -> AssistantViewModel(c) }
-    val reply by assistantVm.reply.collectAsStateWithLifecycle()
+    val chat by assistantVm.chat.collectAsStateWithLifecycle()
+    val thinking by assistantVm.thinking.collectAsStateWithLifecycle()
+    /** True once the user spoke in this conversation: then replies are read aloud too. */
+    var voiceChat by remember { mutableStateOf(false) }
     val taskLists by assistantVm.lists.collectAsStateWithLifecycle()
-    val speakOn by assistantVm.speakReplies.collectAsStateWithLifecycle()
-    val speak = rememberSpeaker()
     val haptic = rememberHaptics()
     /** A task opened for editing from the assistant's "Edit" button. */
     var editTask by remember { mutableStateOf<TaskEntity?>(null) }
@@ -195,15 +195,23 @@ fun AppRoot(
         }
     }
 
-    val listen = rememberSpeechInput(
+    val openMic = rememberSpeechInput(
         onText = { text ->
+            voiceChat = true
             assistantVm.handle(text, SmsCapture.SOURCE_VOICE, LocalDate.now(), showSheet = true) { r ->
                 afterAdd(r, viaSheet = true)
-                if (speakOn) speak(r.reply)
+                assistantVm.speak(r)
             }
         },
         onProblem = { messenger.show(it) },
     )
+    // Load the voice while the user is still talking, so the answer starts straight away.
+    val listen: () -> Unit = remember(openMic) {
+        {
+            assistantVm.warmUp()
+            openMic()
+        }
+    }
     val assistantController = remember(listen) {
         AssistantController(
             listen = listen,
@@ -342,51 +350,38 @@ fun AppRoot(
                     val day = targetDay().let { if (it.isAfter(LocalDate.now())) LocalDate.now() else it }
                     navController.navigate(Routes.newEntry(day, type))
                 },
-                onSpeak = {
-                    showChooser = false
-                    listen()
-                },
-                onPasteSms = {
-                    showChooser = false
-                    pasteSms()
-                },
             )
         }
 
-        reply?.let { r ->
+        if (chat.isNotEmpty()) {
             AssistantSheet(
-                reply = r,
-                onDismiss = { assistantVm.dismiss() },
-                onUndo = if (r.undo != null) {
-                    {
-                        assistantVm.undo(r)
-                        messenger.show("Undone")
-                    }
-                } else {
-                    null
-                },
-                onEdit = when {
-                    r.entryId != null -> {
-                        {
-                            assistantVm.dismiss()
-                            navController.navigate(Routes.editEntry(r.entryId)) { launchSingleTop = true }
-                        }
-                    }
-                    r.taskId != null -> {
-                        {
-                            assistantVm.dismiss()
-                            assistantVm.loadTask(r.taskId) { editTask = it }
-                        }
-                    }
-                    else -> null
-                },
-                onAskAgain = {
+                chat = chat,
+                thinking = thinking,
+                onDismiss = {
                     assistantVm.dismiss()
-                    listen()
+                    voiceChat = false
                 },
-                onTry = { example ->
+                onUndo = { r ->
+                    assistantVm.undo(r)
+                    haptic.tick()
+                },
+                onEdit = { r ->
+                    val entryId = r.entryId
+                    val taskId = r.taskId
                     assistantVm.dismiss()
-                    assistantVm.handle(example, SmsCapture.SOURCE_VOICE, LocalDate.now(), showSheet = true) { res -> afterAdd(res, viaSheet = true) }
+                    voiceChat = false
+                    if (entryId != null) {
+                        navController.navigate(Routes.editEntry(entryId)) { launchSingleTop = true }
+                    } else if (taskId != null) {
+                        assistantVm.loadTask(taskId) { editTask = it }
+                    }
+                },
+                onMic = listen,
+                onSend = { text ->
+                    assistantVm.handle(text, SmsCapture.SOURCE_QUICK, LocalDate.now(), showSheet = true) { r ->
+                        afterAdd(r, viaSheet = true)
+                        if (voiceChat) assistantVm.speak(r)
+                    }
                 },
             )
         }
@@ -501,8 +496,6 @@ private fun AddChooser(
     onDismiss: () -> Unit,
     onTask: () -> Unit,
     onMoney: (TxType) -> Unit,
-    onSpeak: () -> Unit,
-    onPasteSms: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val c = Tracker.colors
@@ -542,28 +535,6 @@ private fun AddChooser(
                     tint = c.income,
                     soft = c.incomeSoft,
                     onClick = { onMoney(TxType.INCOME) },
-                    modifier = Modifier.weight(1f),
-                    compact = true,
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ChoiceCard(
-                    icon = Icons.Rounded.Mic,
-                    title = "Speak",
-                    subtitle = "\u201cCoffee 15\u201d",
-                    tint = MaterialTheme.colorScheme.primary,
-                    soft = c.card2,
-                    onClick = onSpeak,
-                    modifier = Modifier.weight(1f),
-                    compact = true,
-                )
-                ChoiceCard(
-                    icon = Icons.Rounded.ContentPaste,
-                    title = "Paste SMS",
-                    subtitle = "From your bank",
-                    tint = MaterialTheme.colorScheme.primary,
-                    soft = c.card2,
-                    onClick = onPasteSms,
                     modifier = Modifier.weight(1f),
                     compact = true,
                 )

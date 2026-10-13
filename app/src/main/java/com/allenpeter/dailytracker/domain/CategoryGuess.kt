@@ -8,7 +8,7 @@ object CategoryGuess {
 
     private val expenseWords: List<Pair<String, List<String>>> = listOf(
         "Food & Dining" to listOf(
-            "coffee", "tea", "chai", "karak", "lunch", "dinner", "breakfast", "brunch", "food", "meal", "restaurant",
+            "food", "dining", "eating out", "coffee", "tea", "chai", "karak", "lunch", "dinner", "breakfast", "brunch", "food", "meal", "restaurant",
             "cafe", "café", "snack", "snacks", "pizza", "burger", "shawarma", "biryani", "juice", "dessert", "bakery",
             "starbucks", "costa", "tim hortons", "mcdonald", "kfc", "subway", "domino", "talabat", "zomato", "swiggy",
             "deliveroo", "noon food", "careem food", "hotel saravana", "eat", "drinks",
@@ -19,12 +19,12 @@ object CategoryGuess {
             "dmart", "reliance fresh", "instamart", "kibsons", "nesto", "grandiose", "choithrams", "baqala",
         ),
         "Transport" to listOf(
-            "taxi", "cab", "uber", "careem", "metro", "bus", "tram", "fuel", "petrol", "diesel", "salik", "parking",
+            "transport", "transportation", "commute", "taxi", "cab", "uber", "careem", "metro", "bus", "tram", "fuel", "petrol", "diesel", "salik", "parking",
             "ola", "rapido", "auto", "train", "nol", "enoc", "adnoc", "eppco", "toll", "fastag", "car wash", "rta",
         ),
         "Rent & Housing" to listOf("rent", "housing", "maintenance", "landlord", "ejari", "deposit"),
         "Utilities" to listOf(
-            "dewa", "sewa", "addc", "fewa", "electricity", "water bill", "internet", "wifi", "broadband", "du", "etisalat",
+            "utilities", "utility", "dewa", "sewa", "addc", "fewa", "electricity", "water bill", "internet", "wifi", "broadband", "du", "etisalat",
             "e&", "airtel", "jio", "vodafone", "bsnl", "recharge", "mobile bill", "phone bill", "bill", "bills", "gas",
         ),
         "Shopping" to listOf(
@@ -32,17 +32,17 @@ object CategoryGuess {
             "ikea", "h&m", "zara", "centrepoint", "max fashion", "sharaf dg", "croma", "jumbo", "gift for",
         ),
         "Health" to listOf(
-            "medicine", "medicines", "pharmacy", "doctor", "hospital", "clinic", "dentist", "dental", "lab test", "gym",
+            "health", "medical", "medicine", "medicines", "pharmacy", "doctor", "hospital", "clinic", "dentist", "dental", "lab test", "gym",
             "aster", "life pharmacy", "boots", "apollo", "medplus", "insurance",
         ),
-        "Entertainment" to listOf("movie", "movies", "cinema", "vox", "reel", "pvr", "inox", "concert", "game", "games", "playstation", "outing", "park"),
+        "Entertainment" to listOf("entertainment", "fun", "movie", "movies", "cinema", "vox", "reel", "pvr", "inox", "concert", "game", "games", "playstation", "outing", "park"),
         "Subscriptions" to listOf(
-            "netflix", "spotify", "youtube premium", "prime", "subscription", "icloud", "google one", "chatgpt", "claude",
+            "subscriptions", "netflix", "spotify", "youtube premium", "prime", "subscription", "icloud", "google one", "chatgpt", "claude",
             "osn", "shahid", "hotstar", "anghami", "apple music",
         ),
-        "Education" to listOf("course", "book", "books", "school", "fees", "tuition", "udemy", "coursera", "class", "exam"),
+        "Education" to listOf("education", "course", "book", "books", "school", "fees", "tuition", "udemy", "coursera", "class", "exam"),
         "Travel" to listOf(
-            "flight", "flights", "ticket", "hotel", "airbnb", "visa", "emirates", "flydubai", "air arabia", "etihad",
+            "travel", "travelling", "flight", "flights", "ticket", "hotel", "airbnb", "visa", "emirates", "flydubai", "air arabia", "etihad",
             "indigo", "air india", "booking.com", "makemytrip", "trip", "holiday",
         ),
     )

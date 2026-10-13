@@ -65,6 +65,9 @@ data class TxEntity(
     val externalId: String? = null,
 )
 
+/** One row of "where the money went": a category and its total. */
+data class CategoryTotal(val category: String, val total: Long)
+
 @Dao
 interface TaskDao {
     /** Open tasks first (important, then by due date, undated last), then completed ones. */
@@ -110,6 +113,9 @@ interface TaskDao {
     @Query("SELECT COUNT(*) FROM tasks WHERE done = 1 AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun doneBetween(fromDay: Long, toDay: Long): Int
 
+    @Query("SELECT COUNT(*) FROM tasks WHERE epochDay BETWEEN :fromDay AND :toDay")
+    suspend fun countBetween(fromDay: Long, toDay: Long): Int
+
     @Query("SELECT DISTINCT listName FROM tasks WHERE listName IS NOT NULL AND listName != '' ORDER BY listName")
     fun observeLists(): Flow<List<String>>
 
@@ -149,6 +155,15 @@ interface TxDao {
 
     @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions")
     suspend fun balanceOnce(): Long
+
+    @Query(
+        """
+        SELECT category, SUM(amountCents) AS total FROM transactions
+        WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay
+        GROUP BY category ORDER BY total DESC
+        """
+    )
+    suspend fun spentByCategory(fromDay: Long, toDay: Long): List<CategoryTotal>
 
     @Query("SELECT COUNT(*) FROM transactions WHERE externalId = :externalId")
     suspend fun countExternal(externalId: String): Int

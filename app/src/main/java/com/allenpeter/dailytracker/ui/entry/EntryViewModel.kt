@@ -100,10 +100,9 @@ class EntryViewModel(
         }
     }
 
-    private suspend fun defaultCategory(type: TxType): String {
-        val names = Categories.forType(type).map { it.name }
-        return repository.lastCategory(type.name)?.takeIf { it in names } ?: names.first()
-    }
+    /** Always start on the first category (Food / Salary): the list opens at its start, so the user picks from there. */
+    @Suppress("RedundantSuspendModifier")
+    private suspend fun defaultCategory(type: TxType): String = Categories.forType(type).first().name
 
     fun onType(type: TxType) {
         if (type == _state.value.type) return

@@ -9,16 +9,57 @@ import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
 
 /** Periods the assistant understands in questions ("this week", "last month" …). */
-enum class AskPeriod(val label: String) {
-    TODAY("today"), YESTERDAY("yesterday"), WEEK("this week"), MONTH("this month"), LAST_MONTH("last month");
+enum class AskPeriod(val label: String, val heading: String) {
+    TODAY("today", "Today"),
+    YESTERDAY("yesterday", "Yesterday"),
+    WEEK("this week", "This week so far"),
+    LAST_WEEK("last week", "Last week"),
+    MONTH("this month", "This month so far"),
+    LAST_MONTH("last month", "Last month"),
+    YEAR("this year", "This year so far");
 
     /** Inclusive epoch-day range; weeks start on Monday. */
     fun range(today: LocalDate): LongRange = when (this) {
         TODAY -> today.toEpochDay()..today.toEpochDay()
         YESTERDAY -> today.minusDays(1).toEpochDay()..today.minusDays(1).toEpochDay()
-        WEEK -> today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toEpochDay()..today.toEpochDay()
+        WEEK -> monday(today).toEpochDay()..today.toEpochDay()
+        LAST_WEEK -> monday(today).minusWeeks(1).toEpochDay()..monday(today).minusDays(1).toEpochDay()
         MONTH -> today.withDayOfMonth(1).toEpochDay()..today.toEpochDay()
         LAST_MONTH -> today.minusMonths(1).withDayOfMonth(1).toEpochDay()..today.withDayOfMonth(1).minusDays(1).toEpochDay()
+        YEAR -> today.withDayOfYear(1).toEpochDay()..today.toEpochDay()
+    }
+
+    /**
+     * The fair comparison for this period: the same number of days one period earlier
+     * ("this week so far" vs the same weekdays last week), or the whole previous period.
+     */
+    fun previous(today: LocalDate): LongRange = when (this) {
+        TODAY -> range(today.minusDays(1))
+        YESTERDAY -> range(today.minusDays(1))
+        WEEK -> range(today.minusWeeks(1))
+        LAST_WEEK -> LAST_WEEK.range(today.minusWeeks(1))
+        MONTH -> Insights.sameDaysLastMonth(today)
+        LAST_MONTH -> LAST_MONTH.range(today.minusMonths(1))
+        YEAR -> {
+            val last = today.minusYears(1)
+            last.withDayOfYear(1).toEpochDay()..last.toEpochDay()
+        }
+    }
+
+    /** "last week", "the same days last month" — how [previous] reads in a sentence. */
+    val previousLabel: String
+        get() = when (this) {
+            TODAY -> "yesterday"
+            YESTERDAY -> "the day before"
+            WEEK -> "the same days last week"
+            LAST_WEEK -> "the week before"
+            MONTH -> "the same days last month"
+            LAST_MONTH -> "the month before"
+            YEAR -> "the same time last year"
+        }
+
+    private companion object {
+        fun monday(d: LocalDate): LocalDate = d.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     }
 }
 
@@ -28,6 +69,14 @@ sealed interface Question {
     data object Balance : Question
     data object BudgetLeft : Question
     data class Tasks(val day: LocalDate) : Question
+    /** "weekly report", "summary", "how am I doing this month" */
+    data class Summary(val period: AskPeriod) : Question
+    /** "where did my money go", "top categories" */
+    data class TopCategories(val period: AskPeriod) : Question
+    /** "compare with last month", "this week vs last week" */
+    data class Compare(val period: AskPeriod) : Question
+    /** A question we couldn't match: answered with what the assistant can do, never added as a task. */
+    data object Help : Question
 }
 
 sealed interface SmartResult {
@@ -69,10 +118,21 @@ sealed interface SmartResult {
  */
 object SmartInput {
 
-    fun parse(input: String, today: LocalDate = LocalDate.now(), now: LocalTime = LocalTime.now()): SmartResult {
+    /**
+     * [context] is the previous question in the same conversation, so short follow-ups like
+     * "what about last week?" or "and food?" keep the topic.
+     */
+    fun parse(
+        input: String,
+        today: LocalDate = LocalDate.now(),
+        now: LocalTime = LocalTime.now(),
+        context: Question? = null,
+    ): SmartResult {
         val original = input.trim().replace(Regex("\\s+"), " ")
         if (original.isEmpty()) return SmartResult.Empty
-        question(original.lowercase(), today)?.let { return SmartResult.Ask(it) }
+        val lower = original.lowercase()
+        if (context != null) followUp(lower, context, today)?.let { return SmartResult.Ask(it) }
+        question(lower, today)?.let { return SmartResult.Ask(it) }
 
         val w = Work(original)
 
@@ -247,33 +307,107 @@ object SmartInput {
 
     // ---- Questions (mostly from the voice assistant) ----
 
+    private val REPORT = Regex(
+        "\\b(summary|summarise|summarize|sum up|report|overview|recap|round ?up|breakdown|review|status|insights?|analysis|" +
+            "stats|statistics|how am i doing|how did i do|how'?s my (day|week|month|year)|how was my (day|week|month|year))\\b",
+    )
+    private val TOP = Regex(
+        "\\b(where (did|does|has) (all )?(my money|it|that|the money) go|where did i spend|top (spending|categories|category|expenses)|biggest (expense|spend|category)|" +
+            "spent (the )?most|most (spent|spending|money)|by category|category ?wise|categories|break ?-?ups?|break ?downs?|split ?up|spending split)\\b",
+    )
+    private val COMPARE = Regex("\\b(compare|compared|comparison|vs|versus|than last|difference|better or worse)\\b")
+    private val FUTURE_HINT = Regex("\\b(tomorrow|tonight|next|on (mon|tue|wed|thu|fri|sat|sun)|at \\d|\\d\\s*(am|pm))\\b")
+
+    /** A period mentioned anywhere in [q], or null. "weekly report" → this week. */
+    fun periodIn(q: String): AskPeriod? = when {
+        Regex("\\byesterday\\b").containsMatchIn(q) -> AskPeriod.YESTERDAY
+        Regex("\\b(last|previous|past) week\\b").containsMatchIn(q) -> AskPeriod.LAST_WEEK
+        Regex("\\b(last|previous|past) month\\b").containsMatchIn(q) -> AskPeriod.LAST_MONTH
+        Regex("\\b(this year|year so far|yearly|annual|annually|ytd)\\b").containsMatchIn(q) -> AskPeriod.YEAR
+        Regex("\\b(this month|month|monthly)\\b").containsMatchIn(q) -> AskPeriod.MONTH
+        Regex("\\b(this week|week|weekly)\\b").containsMatchIn(q) -> AskPeriod.WEEK
+        Regex("\\b(today|daily|so far today)\\b").containsMatchIn(q) -> AskPeriod.TODAY
+        else -> null
+    }
+
+    private fun categoryIn(q: String): String? {
+        val on = Regex("\\b(?:on|for|in)\\s+([a-z &]+?)(?:\\s+(this|last|today|yesterday|in|so far)\\b|$)").find(q)?.groupValues?.get(1)
+        val probe = on ?: q
+        return CategoryGuess.guess(TxType.EXPENSE, probe).takeIf { it != "Other" }
+    }
+
     private fun question(low: String, today: LocalDate): Question? {
         val q = low.trim().trimEnd('?', '.', '!').trim()
-        val asks = Regex("^(how|what|what's|whats|show|tell|list|read|which|do i|did i|am i|give me)\\b").containsMatchIn(q) ||
-            q.endsWith("?") || low.trim().endsWith("?")
+        val startsAsQuestion = Regex("^(how|what|what's|whats|show|tell|list|read|which|where|do i|did i|am i|give me|can you|could you|please show|i want|i'd like|let me see|my)\\b").containsMatchIn(q)
+        val taskLike = TASK_VERB.containsMatchIn(q) && !Regex("^(check|review)\\s+(my|the)?\\s*(spending|expenses|budget|money|summary|report)").containsMatchIn(q)
+        // "weekly report", "summary", "where did my money go", "compare with last month" are questions
+        // even without a question word — unless it's clearly a to-do ("send the weekly report tomorrow").
+        val reportLike = !taskLike && !FUTURE_HINT.containsMatchIn(q) &&
+            (REPORT.containsMatchIn(q) || TOP.containsMatchIn(q) || COMPARE.containsMatchIn(q))
+        val asks = startsAsQuestion || q.endsWith("?") || low.trim().endsWith("?") || reportLike
         if (!asks) return null
-        fun period(default: AskPeriod): AskPeriod = when {
-            Regex("\\byesterday\\b").containsMatchIn(q) -> AskPeriod.YESTERDAY
-            Regex("\\blast month\\b").containsMatchIn(q) -> AskPeriod.LAST_MONTH
-            Regex("\\b(this )?month\\b").containsMatchIn(q) -> AskPeriod.MONTH
-            Regex("\\b(this )?week\\b").containsMatchIn(q) -> AskPeriod.WEEK
-            Regex("\\btoday\\b").containsMatchIn(q) -> AskPeriod.TODAY
-            else -> default
-        }
+        val p = periodIn(q)
         return when {
+            COMPARE.containsMatchIn(q) && !taskLike -> Question.Compare(p?.let { if (it == AskPeriod.LAST_WEEK) AskPeriod.WEEK else if (it == AskPeriod.LAST_MONTH) AskPeriod.MONTH else it } ?: AskPeriod.MONTH)
+            TOP.containsMatchIn(q) -> Question.TopCategories(p ?: AskPeriod.MONTH)
+            REPORT.containsMatchIn(q) && !taskLike -> Question.Summary(p ?: AskPeriod.WEEK)
             Regex("\\bbudget\\b").containsMatchIn(q) -> Question.BudgetLeft
             Regex("\\bbalance\\b|\\bhow much (money )?(do i have|is left|have i got)\\b").containsMatchIn(q) -> Question.Balance
-            Regex("\\b(earn|earned|income|receive|received|made)\\b").containsMatchIn(q) -> Question.Earned(period(AskPeriod.MONTH))
-            Regex("\\b(spend|spent|spending|expenses?|cost)\\b").containsMatchIn(q) -> {
-                val on = Regex("\\bon\\s+([a-z &]+?)(?:\\s+(this|last|today|yesterday|in)\\b|$)").find(q)?.groupValues?.get(1)
-                val cat = on?.let { CategoryGuess.guess(TxType.EXPENSE, it) }?.takeIf { it != "Other" }
-                Question.Spent(period(AskPeriod.TODAY), cat)
-            }
+            Regex("\\b(earn|earned|income|receive|received|made)\\b").containsMatchIn(q) -> Question.Earned(p ?: AskPeriod.MONTH)
+            Regex("\\b(spend|spent|spending|expenses?|cost)\\b").containsMatchIn(q) -> Question.Spent(p ?: AskPeriod.TODAY, categoryIn(q))
             Regex("\\b(task|tasks|to ?do|todos|plan|plans|agenda|schedule|on my list)\\b").containsMatchIn(q) ||
                 Regex("\\bwhat'?s on\\b").containsMatchIn(q) -> {
                 Question.Tasks(if (Regex("\\btomorrow\\b").containsMatchIn(q)) today.plusDays(1) else today)
             }
+            // "give me …", "show me …", "how …?" that we don't understand: explain instead of adding a task.
+            Regex("^(give me|show me|tell me|how|what|what's|whats|which|where|can you|could you)\\b").containsMatchIn(q) && !taskLike -> Question.Help
             else -> null
+        }
+    }
+
+    /**
+     * Short follow-ups that only make sense after a previous question:
+     * "what about last week?", "and food?", "this month?", "and tomorrow?".
+     */
+    private fun followUp(low: String, ctx: Question, today: LocalDate): Question? {
+        val q = low.trim().trimEnd('?', '.', '!').trim()
+        if (TASK_VERB.containsMatchIn(q) || Regex("\\d").containsMatchIn(q)) return null
+        val lead = Regex("^(and|what about|how about|same for|also|then|ok|okay|now|and what about|what of)\\b").containsMatchIn(q)
+        if (!lead && q.split(' ').size > 5) return null
+        val p = periodIn(q)
+        val cat = categoryIn(q)
+        val tomorrow = Regex("\\btomorrow\\b").containsMatchIn(q)
+        val wantsTasks = Regex("\\b(task|tasks|to ?do)\\b").containsMatchIn(q)
+        val wantsIncome = Regex("\\b(income|earn|earned|received)\\b").containsMatchIn(q)
+        val wantsTop = TOP.containsMatchIn(q)
+        val wantsCompare = COMPARE.containsMatchIn(q)
+        val wantsReport = REPORT.containsMatchIn(q)
+        if (p == null && cat == null && !tomorrow && !wantsTasks && !wantsIncome && !wantsTop && !wantsCompare && !wantsReport) return null
+        val ctxPeriod = when (ctx) {
+            is Question.Spent -> ctx.period
+            is Question.Earned -> ctx.period
+            is Question.Summary -> ctx.period
+            is Question.TopCategories -> ctx.period
+            is Question.Compare -> ctx.period
+            else -> AskPeriod.MONTH
+        }
+        val period = p ?: ctxPeriod
+        return when {
+            wantsTasks || tomorrow -> Question.Tasks(if (tomorrow) today.plusDays(1) else today)
+            wantsReport -> Question.Summary(period)
+            wantsIncome -> Question.Earned(period)
+            wantsTop -> Question.TopCategories(period)
+            wantsCompare -> Question.Compare(period)
+            cat != null -> Question.Spent(period, cat)
+            else -> when (ctx) {
+                is Question.Spent -> Question.Spent(period, ctx.category)
+                is Question.Earned -> Question.Earned(period)
+                is Question.Summary -> Question.Summary(period)
+                is Question.TopCategories -> Question.TopCategories(period)
+                is Question.Compare -> Question.Compare(period)
+                is Question.Tasks -> null
+                Question.Balance, Question.BudgetLeft, Question.Help -> Question.Spent(period, null)
+            }
         }
     }
 

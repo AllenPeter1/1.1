@@ -31,6 +31,9 @@ jobs:
 
       - run: chmod +x gradlew
 
+      - name: Get the built-in voice (engine + voices, not stored in git)
+        run: bash scripts/fetch-voice.sh
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 

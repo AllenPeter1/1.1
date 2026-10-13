@@ -64,6 +64,25 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         c.reminderScheduler.scheduleWeekly(settingsRepository.current())
     }
 
+    private val _voices = MutableStateFlow<List<com.allenpeter.dailytracker.data.Speaker.VoiceOption>>(emptyList())
+    val voices: StateFlow<List<com.allenpeter.dailytracker.data.Speaker.VoiceOption>> = _voices.asStateFlow()
+
+    fun loadVoices() = c.speaker.allVoices { _voices.value = it }
+    fun defaultVoiceId(): String? = if (c.speaker.builtIn.isAvailable()) com.allenpeter.dailytracker.data.BuiltInVoice.DEFAULT_ID else null
+    fun hasGoogleVoices(): Boolean = c.speaker.hasGoogleEngine()
+    fun setVoice(name: String?, rate: Float) = act { settingsRepository.setVoice(name, rate) }
+    fun stopVoice() = c.speaker.stop()
+
+    /** Plays a short sample with this voice and speed. */
+    fun previewVoice(name: String?, rate: Float) {
+        val currency = settings.value?.currencyCode ?: "AED"
+        c.speaker.speak(
+            "Hi, I'm Daysum. You spent ${com.allenpeter.dailytracker.domain.Spoken.money(3250, currency)} on food today, and you have 3 tasks left.",
+            name,
+            rate,
+        )
+    }
+
     fun canReadSms(): Boolean = c.smsCapture.canRead()
     fun canReceiveSms(): Boolean = c.smsCapture.canReceive()
 

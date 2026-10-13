@@ -12,3 +12,6 @@
 keystore.properties
 *.jks
 *.keystore
+# Built-in voice engine and voices (~75 MB): downloaded by scripts/fetch-voice.sh during the build
+/app/libs/*.aar
+/app/src/main/assets/voices/

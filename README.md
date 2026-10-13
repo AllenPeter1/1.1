@@ -19,6 +19,16 @@ App ID: `com.allenpeter.daysum` (code package `com.allenpeter.dailytracker`) · 
 | **Daybook** | 6-month in/out trend chart with "you usually spend…" line; SMS entries are tagged. |
 | **Name** | Daily Tracker → **Daysum** (*your day, summed up*). |
 
+**Built-in voice (1.3):** answers are spoken by Daysum's own offline neural voice (sherpa-onnx + Piper):
+*Jenny* (clear British English woman, default) and four Indian English voices (*Priya*, *Ananya*, *Arjun*, *Rohan*),
+with Slow / Normal / Brisk / Fast speed in Settings → Voice & speed. The engine and voices (~75 MB) are **not in git**:
+`scripts/fetch-voice.sh` downloads them, and both GitHub workflows run it automatically. Building on your own computer?
+Run `bash scripts/fetch-voice.sh` once first.
+
+**Assistant conversation:** "summary", "weekly report", "where did my money go?", "compare with last month" are answered
+(never added as tasks). The assistant is a chat: follow-ups such as "what about last week?", "and food?", "and income?"
+keep the topic, with suggested next questions.
+
 Database version 3 (`MIGRATION_2_3` adds task notes/checklist/list and entry source). Backups from 1.0–1.2 still restore.
 All parsing (quick add, voice, SMS) is in `domain/SmartInput.kt`, `domain/BankSms.kt` and `domain/CategoryGuess.kt` and is unit tested.
 

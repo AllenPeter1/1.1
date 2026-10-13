@@ -32,6 +32,9 @@ android {
         // Every Play upload needs a higher versionCode; the GitHub workflow passes its run number.
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "1.3.0"
+
+        // The built-in voice ships native code for real phones only (not emulators' x86).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {
@@ -81,6 +84,13 @@ android {
 
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // Only the JNI bridge + onnxruntime are used by the built-in voice.
+        jniLibs { excludes += listOf("**/libsherpa-onnx-c-api.so", "**/libsherpa-onnx-cxx-api.so") }
+    }
+
+    androidResources {
+        // Voice models are read straight from the APK; keep them uncompressed so they load fast.
+        noCompress += listOf("onnx")
     }
 }
 
@@ -121,6 +131,9 @@ dependencies {
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.biometric)
     implementation(libs.androidx.work.runtime.ktx)
+
+    // Built-in natural voice (offline neural text-to-speech). Downloaded by scripts/fetch-voice.sh.
+    implementation(files("libs/sherpa-onnx-1.13.8.aar"))
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

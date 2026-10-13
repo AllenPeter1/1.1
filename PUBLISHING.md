@@ -90,6 +90,16 @@ lines (and the `SmsReceiver` block) from `AndroidManifest.xml` and rebuild. Ever
 >
 > Any currency · Light & dark · 5 accent colours
 
+**App size:** the built-in voice adds roughly 60–75 MB per phone (Play delivers only the phone's own CPU type).
+The voice libraries are 16 KB page-aligned, as Google Play requires for Android 15+.
+
+**Open-source notices:** the built-in voice uses sherpa-onnx (Apache 2.0) and Piper voices trained on the
+jenny_dioco and L2-ARCTIC datasets. The credits are shown in Settings → Voice & speed.
+- **Jenny (Dioco):** commercial use allowed; the voice must be credited as "Jenny (Dioco)" (done in the app).
+- **Indian voices (L2-ARCTIC):** the dataset is **CC BY-NC 4.0 — non-commercial only**. Fine while Daysum is free with no ads.
+  **If you ever add a paid Pro or ads, remove the `indian` pack from `scripts/fetch-voice.sh`** (and the four Indian entries in
+  `BuiltInVoice.OPTIONS`), or replace it with a commercially licensed Indian English voice.
+
 **Permissions declaration (Play Console → App content):**
 - *SMS* — see "SMS declaration" above.
 - *Exact alarms* — Play may ask why the app uses `SCHEDULE_EXACT_ALARM`. Answer: "User-set task reminders that must ring at the time the user picks." (The app works without it; reminders may just be a few minutes late.)

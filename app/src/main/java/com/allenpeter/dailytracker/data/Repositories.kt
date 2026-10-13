@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -63,6 +64,10 @@ data class AppSettings(
     val smsAuto: Boolean = false,
     /** The voice assistant reads its answers aloud. */
     val speakReplies: Boolean = true,
+    /** Voice chosen in Settings (TextToSpeech voice name); null = best one available. */
+    val voiceName: String? = null,
+    /** 1.0 = the engine's normal pace. */
+    val speechRate: Float = 1.0f,
     /** Sunday-evening summary notification. */
     val weeklySummary: Boolean = true,
     /** Notify at 80% and 100% of the monthly budget. */
@@ -94,6 +99,8 @@ class SettingsRepository(private val context: Context) {
         val backupError = stringPreferencesKey("backup_error")
         val smsAuto = booleanPreferencesKey("sms_auto")
         val speakReplies = booleanPreferencesKey("speak_replies")
+        val voiceName = stringPreferencesKey("voice_name")
+        val speechRate = floatPreferencesKey("speech_rate")
         val weeklySummary = booleanPreferencesKey("weekly_summary")
         val budgetAlerts = booleanPreferencesKey("budget_alerts")
         val streakCurrent = intPreferencesKey("streak_current")
@@ -123,9 +130,12 @@ class SettingsRepository(private val context: Context) {
                 lastBackupItems = p[Keys.lastBackupItems] ?: 0,
                 backupError = p[Keys.backupError],
                 smsAuto = p[Keys.smsAuto] ?: false,
-                speakReplies = p[Keys.speakReplies] ?: true,
-                weeklySummary = p[Keys.weeklySummary] ?: true,
-                budgetAlerts = p[Keys.budgetAlerts] ?: true,
+                // Always on: the assistant answers aloud, the Sunday summary and budget alerts are core features.
+                speakReplies = true,
+                voiceName = p[Keys.voiceName],
+                speechRate = p[Keys.speechRate] ?: 1.0f,
+                weeklySummary = true,
+                budgetAlerts = true,
                 streak = Streak(p[Keys.streakCurrent] ?: 0, p[Keys.streakBest] ?: 0, p[Keys.streakLast] ?: Streak.NONE.lastDay),
             )
         }
@@ -154,6 +164,10 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setSmsAuto(on: Boolean) = context.dataStore.edit { it[Keys.smsAuto] = on }
     suspend fun setSpeakReplies(on: Boolean) = context.dataStore.edit { it[Keys.speakReplies] = on }
+    suspend fun setVoice(name: String?, rate: Float) = context.dataStore.edit {
+        if (name == null) it.remove(Keys.voiceName) else it[Keys.voiceName] = name
+        it[Keys.speechRate] = rate
+    }
     suspend fun setWeeklySummary(on: Boolean) = context.dataStore.edit { it[Keys.weeklySummary] = on }
     suspend fun setBudgetAlerts(on: Boolean) = context.dataStore.edit { it[Keys.budgetAlerts] = on }
 
@@ -344,6 +358,9 @@ class TrackerRepository(
     suspend fun balanceOnce(): Long = txs.balanceOnce()
     suspend fun tasksOn(day: LocalDate, includeOpenPast: Boolean): List<TaskEntity> = tasks.onDay(day.toEpochDay(), includeOpenPast)
     suspend fun tasksDoneBetween(range: LongRange): Int = tasks.doneBetween(range.first, range.last)
+    suspend fun tasksDueBetween(range: LongRange): Int = tasks.countBetween(range.first, range.last)
+    suspend fun spentByCategory(range: LongRange): List<com.allenpeter.dailytracker.data.db.CategoryTotal> =
+        txs.spentByCategory(range.first, range.last)
     fun taskLists(): Flow<List<String>> = tasks.observeLists()
 
     /**

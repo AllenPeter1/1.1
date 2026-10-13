@@ -3,3 +3,6 @@
 # Keep source file names and line numbers so Play Console crash reports stay readable.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+
+# Built-in voice (sherpa-onnx): native code looks up these classes and fields by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

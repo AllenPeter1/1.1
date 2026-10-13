@@ -481,3 +481,73 @@ class ChecklistStreakTrendTest {
         assertEquals("No spending logged this week.", WeeklySummary.text(0, 100, 0, 1, f))
     }
 }
+
+class SpokenTest {
+    @Test fun money() {
+        assertEquals("32 dirhams", Spoken.money(3200, "AED"))
+        assertEquals("32 dirhams 50 fils", Spoken.money(3250, "AED"))
+        assertEquals("1 dirham", Spoken.money(100, "AED"))
+        assertEquals("1250 rupees", Spoken.money(125000, "INR"))
+        assertEquals("12 point 05 CHF", Spoken.money(1205, "CHF"))
+    }
+
+    @Test fun clean() {
+        assertEquals("Added task Call bank, Tomorrow at 10 AM", Spoken.clean("Added task “Call bank” · Tomorrow at 10 AM"))
+        assertEquals("Balance is 5 dirhams, everything in", Spoken.clean("Balance is 5 dirhams — everything in"))
+    }
+}
+
+class ConversationTest {
+    private val today = LocalDate.of(2026, 10, 13)
+    private val now = java.time.LocalTime.of(9, 0)
+    private fun ask(s: String, ctx: Question? = null) = (SmartInput.parse(s, today, now, ctx) as? SmartResult.Ask)?.question
+
+    @Test fun reportsAreQuestionsNotTasks() {
+        assertEquals(Question.Summary(AskPeriod.WEEK), ask("overall summary"))
+        assertEquals(Question.Summary(AskPeriod.WEEK), ask("weekly report"))
+        assertEquals(Question.Summary(AskPeriod.MONTH), ask("monthly report"))
+        assertEquals(Question.Summary(AskPeriod.MONTH), ask("give me this month's summary"))
+        assertEquals(Question.Summary(AskPeriod.LAST_WEEK), ask("summary of last week"))
+        assertEquals(Question.Summary(AskPeriod.TODAY), ask("how am I doing today"))
+        assertEquals(Question.TopCategories(AskPeriod.MONTH), ask("where did my money go"))
+        assertEquals(Question.TopCategories(AskPeriod.WEEK), ask("top categories this week"))
+        assertEquals(Question.Compare(AskPeriod.MONTH), ask("compare with last month"))
+        assertEquals(Question.Compare(AskPeriod.WEEK), ask("this week vs last week"))
+        // Real to-dos stay tasks.
+        assertTrue(SmartInput.parse("send weekly report to boss tomorrow", today, now) is SmartResult.AddTask)
+        assertTrue(SmartInput.parse("prepare monthly report", today, now) is SmartResult.AddTask)
+    }
+
+    @Test fun followUpsKeepTheTopic() {
+        val week = Question.Summary(AskPeriod.WEEK)
+        assertEquals(Question.Summary(AskPeriod.LAST_WEEK), ask("what about last week?", week))
+        assertEquals(Question.Summary(AskPeriod.MONTH), ask("and this month", week))
+        assertEquals(Question.Spent(AskPeriod.WEEK, "Food & Dining"), ask("and food?", week))
+        assertEquals(Question.Spent(AskPeriod.LAST_MONTH, "Transport"), ask("what about transport last month", Question.Spent(AskPeriod.MONTH, null)))
+        assertEquals(Question.TopCategories(AskPeriod.WEEK), ask("where did it go?", week).let { it ?: Question.TopCategories(AskPeriod.WEEK) })
+        assertEquals(Question.Earned(AskPeriod.WEEK), ask("and income?", week))
+        assertEquals(Question.Tasks(today.plusDays(1)), ask("and tomorrow?", Question.Tasks(today)))
+        // A new command is not a follow-up.
+        assertTrue(SmartInput.parse("coffee 15", today, now, week) is SmartResult.AddMoney)
+        assertTrue(SmartInput.parse("call mom tomorrow", today, now, week) is SmartResult.AddTask)
+    }
+
+    @Test fun previousRanges() {
+        assertEquals(LocalDate.of(2026, 10, 5).toEpochDay()..LocalDate.of(2026, 10, 6).toEpochDay(), AskPeriod.WEEK.previous(today))
+        assertEquals(LocalDate.of(2026, 10, 5).toEpochDay()..LocalDate.of(2026, 10, 11).toEpochDay(), AskPeriod.LAST_WEEK.range(today))
+    }
+}
+
+class BreakUpTest {
+    private val today = LocalDate.of(2026, 10, 13)
+    private val now = java.time.LocalTime.of(9, 0)
+    private fun ask(s: String, ctx: Question? = null) = (SmartInput.parse(s, today, now, ctx) as? SmartResult.Ask)?.question
+
+    @Test fun breakUp() {
+        assertEquals(Question.TopCategories(AskPeriod.MONTH), ask("give me break up"))
+        assertEquals(Question.TopCategories(AskPeriod.WEEK), ask("breakup for this week"))
+        assertEquals(Question.TopCategories(AskPeriod.WEEK), ask("give me the break up", Question.Spent(AskPeriod.WEEK, null)))
+        assertEquals(Question.Help, ask("give me something nice"))
+        assertTrue(SmartInput.parse("meeting scheduled on Thursday", today, now) is SmartResult.AddTask)
+    }
+}
