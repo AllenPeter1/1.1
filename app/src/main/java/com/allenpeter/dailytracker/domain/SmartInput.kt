@@ -78,6 +78,8 @@ sealed interface Question {
         val until: LocalDate = day,
         val meetings: Boolean = false,
         val first: Boolean = false,
+        /** "events", "calendar", "holidays", "birthdays": everything on the calendar, all-day ones too. */
+        val events: Boolean = false,
     ) : Question
     /** "weekly report", "summary", "how am I doing this month" */
     data class Summary(val period: AskPeriod) : Question
@@ -394,13 +396,16 @@ object SmartInput {
 
     private val AGENDA = Regex(
         "\\b(tasks?|to ?dos?|todos|plans?|agenda|schedule|on my list|meetings?|mtgs?|events?|appointments?|calendar|calls|" +
-            "what'?s on|what is on|lined up|coming up|upcoming|planned|am i (free|busy)|anything on)\\b",
+            "holidays?|birthdays?|festivals?|occasions?|what'?s on|what is on|lined up|coming up|upcoming|planned|am i (free|busy)|anything on)\\b",
     )
-    private val MEETING_WORD = Regex("\\b(meetings?|mtgs?|events?|appointments?|calendar|calls?)\\b")
+    private val MEETING_WORD = Regex("\\b(meetings?|mtgs?|events?|appointments?|calendar|calls?|holidays?|birthdays?|festivals?|occasions?)\\b")
+    /** Real meetings — not holidays or birthdays. */
+    private val MEETING_ONLY = Regex("\\b(meetings?|mtgs?|appointments?|calls?)\\b")
+    private val TASK_WORD = Regex("\\b(tasks?|to ?dos?|todos)\\b")
     private const val DAY_WORDS = "today|tonight|tomorrow|tmrw|tmr|day after tomorrow|this week|next week|upcoming|coming up|" +
         "monday|tuesday|wednesday|thursday|friday|saturday|sunday"
     private val AGENDA_SHORT = Regex(
-        "^(my |the |all |any )?(($DAY_WORDS)('?s)? )?(tasks|meetings|events|appointments|schedule|agenda|plans|calendar|to ?dos)" +
+        "^(my |the |all |any )?(($DAY_WORDS)('?s)? )?(tasks|meetings|events|appointments|schedule|agenda|plans|calendar|to ?dos|holidays|birthdays)" +
             "( (for|on|of|in))?( (the )?($DAY_WORDS))?$" +
             // "tomorrow meeting", "today's task": a day first, then one thing — a question, not a new task.
             "|^(my |the )?($DAY_WORDS)('?s)? (task|meeting|event|appointment|plan|schedule|to ?do)$",
@@ -411,8 +416,8 @@ object SmartInput {
      * "when is …") it only answers generic ones — "when is my next meeting", not "when is my
      * dentist appointment", which is a search for that one task.
      */
-    private fun agenda(q: String, today: LocalDate, strict: Boolean = false): Question.Tasks? {
-        if (!AGENDA.containsMatchIn(q)) return null
+    private fun agenda(q: String, today: LocalDate, strict: Boolean = false, force: Boolean = false): Question.Tasks? {
+        if (!force && !AGENDA.containsMatchIn(q)) return null
         if (strict) {
             val rest = q.replace(Regex("^(when|what time|is there|are there|any|anything|am i|do i have|have i got)\\b"), " ")
                 .replace(AGENDA, " ")
@@ -420,9 +425,13 @@ object SmartInput {
                 .trim()
             if (rest.isNotEmpty()) return null
         }
-        val meetings = MEETING_WORD.containsMatchIn(q) && !Regex("\\b(tasks?|to ?dos?)\\b").containsMatchIn(q)
+        val meetings = MEETING_WORD.containsMatchIn(q) && !TASK_WORD.containsMatchIn(q)
+        val events = meetings && !MEETING_ONLY.containsMatchIn(q)
+        val namesDay = Regex("\\b(today|tonight|tomorrow|tmrw|tmr|week|$WEEKDAY_ALT)\\b").containsMatchIn(q)
+        // "when is my next meeting", "what is my upcoming meeting" (one, not "meetings"): just the next one.
         val first = Regex("\\b(next|first)\\s+(meeting|mtg|event|appointment|call|task)\\b(?!s)").containsMatchIn(q) ||
-            Regex("^when (is|'?s)\\b").containsMatchIn(q) && !Regex("\\b(today|tonight|tomorrow|tmrw|tmr|week|$WEEKDAY_ALT)\\b").containsMatchIn(q)
+            Regex("^when (is|'?s)\\b").containsMatchIn(q) && !namesDay ||
+            Regex("^(what|which|tell me|show me)( is)? (my|the) (upcoming |coming )?(meeting|mtg|appointment|call|event)\\b(?!s)").containsMatchIn(q) && !namesDay
         val day = Regex("\\b($WEEKDAY_ALT)\\b").find(q)?.let { m ->
             weekday(m.groupValues[1])?.let { dow ->
                 if (Regex("\\b(next|coming)\\s+${m.groupValues[1]}\\b").containsMatchIn(q)) today.with(TemporalAdjusters.next(dow))
@@ -430,17 +439,17 @@ object SmartInput {
             }
         }
         return when {
-            Regex("\\bday after tomorrow\\b").containsMatchIn(q) -> today.plusDays(2).let { Question.Tasks(it, it, meetings) }
-            Regex("\\b(tomorrow|tmrw|tmr|tomo|tommorow|tomorow)'?s?\\b").containsMatchIn(q) -> today.plusDays(1).let { Question.Tasks(it, it, meetings, first) }
-            Regex("\\b(today|tonight)'?s?\\b").containsMatchIn(q) -> Question.Tasks(today, today, meetings, first)
-            Regex("\\bnext week\\b").containsMatchIn(q) -> today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)).let { Question.Tasks(it, it.plusDays(6), meetings, first) }
+            Regex("\\bday after tomorrow\\b").containsMatchIn(q) -> today.plusDays(2).let { Question.Tasks(it, it, meetings, events = events) }
+            Regex("\\b(tomorrow|tmrw|tmr|tomo|tommorow|tomorow)'?s?\\b").containsMatchIn(q) -> today.plusDays(1).let { Question.Tasks(it, it, meetings, first, events) }
+            Regex("\\b(today|tonight)'?s?\\b").containsMatchIn(q) -> Question.Tasks(today, today, meetings, first, events)
+            Regex("\\bnext week\\b").containsMatchIn(q) -> today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)).let { Question.Tasks(it, it.plusDays(6), meetings, first, events) }
             Regex("\\b(this|the) week\\b|\\brest of (the|this) week\\b").containsMatchIn(q) ->
-                Question.Tasks(today, today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)), meetings, first)
-            day != null -> Question.Tasks(day, day, meetings, first)
-            first -> Question.Tasks(today, today.plusDays(30), meetings, true)
+                Question.Tasks(today, today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)), meetings, first, events)
+            day != null -> Question.Tasks(day, day, meetings, first, events)
+            first -> Question.Tasks(today, today.plusDays(30), meetings, true, events)
             Regex("\\b(upcoming|coming up|coming days|next few days|lined up|ahead|soon|later|planned)\\b").containsMatchIn(q) ->
-                Question.Tasks(today, today.plusDays(7), meetings)
-            else -> Question.Tasks(today, today, meetings)
+                Question.Tasks(today, today.plusDays(6), meetings, events = events)
+            else -> Question.Tasks(today, today, meetings, events = events)
         }
     }
 
@@ -461,6 +470,21 @@ object SmartInput {
         val wantsTop = TOP.containsMatchIn(q)
         val wantsCompare = COMPARE.containsMatchIn(q)
         val wantsReport = REPORT.containsMatchIn(q)
+        // After "what are my tasks…": "what are the upcoming task", "and this week?", "meetings on friday?"
+        // are a new agenda question — keep tasks vs meetings from before unless it's said again.
+        if (ctx is Question.Tasks && !wantsIncome && !wantsReport && !wantsTop && !wantsCompare &&
+            !Regex("\\b(spend|spent|expenses?|money|balance|cost)\\b").containsMatchIn(q)
+        ) {
+            val sameTopic = wantsTasks || MEETING_WORD.containsMatchIn(q) || AGENDA.containsMatchIn(q) || tomorrow ||
+                Regex("\\b(today|tonight|week|$WEEKDAY_ALT|day after|upcoming|coming up|next few days)\\b").containsMatchIn(q)
+            val aboutApp = Regex("^(how|why|where|explain)\\b|\\b(tab|tabs|screen|page|button|setting|settings|feature|option)\\b").containsMatchIn(q)
+            if (sameTopic && !aboutApp) {
+                // "when is my dentist appointment" is still a search for one thing, not the agenda.
+                val strict = Regex("^(when|what time|is there|are there|any|anything|am i|do i have|have i got)\\b").containsMatchIn(q)
+                val a = agenda(q, today, strict = strict, force = !strict) ?: return null
+                return if (!wantsTasks && !AGENDA.containsMatchIn(q)) a.copy(meetings = ctx.meetings, events = ctx.events) else a
+            }
+        }
         if (p == null && cat == null && !tomorrow && !wantsTasks && !wantsIncome && !wantsTop && !wantsCompare && !wantsReport) return null
         val ctxPeriod = when (ctx) {
             is Question.Spent -> ctx.period

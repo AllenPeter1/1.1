@@ -377,10 +377,15 @@ class Assistant(
 
     /**
      * "what are my tasks tomorrow", "tell me tomorrow's meetings", "upcoming meetings this week",
-     * "when is my next meeting": Daysum's tasks plus the phone calendar's events, in time order.
+     * "when is my next meeting", "any holidays this week": Daysum's tasks and the phone calendar,
+     * kept apart — a holiday or a birthday is not a meeting, and a meeting question isn't a task list.
      */
     private suspend fun agenda(q: Question.Tasks, today: LocalDate): String {
-        class Item(val day: LocalDate, val sort: Int, val text: String, val meeting: Boolean)
+        // MEETING_TASK: a Daysum task that is really a meeting ("Team meeting", "Call Ravi").
+        // OCCASION: an all-day calendar entry — holiday, birthday, festival.
+        // MEETING_EVENT: a calendar entry with a time.
+        val TASK = 0; val MEETING_TASK = 1; val MEETING_EVENT = 2; val OCCASION = 3
+        class Item(val day: LocalDate, val sort: Int, val text: String, val kind: Int)
         val zone = java.time.ZoneId.systemDefault()
         val tf = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
         val nowSec = java.time.LocalTime.now().toSecondOfDay()
@@ -390,8 +395,7 @@ class Assistant(
         var d = q.day
         while (!d.isAfter(last)) {
             val day = d
-            val tasks = repository.tasksOn(day, includeOpenPast = single && day == today).filter { !it.done }
-            tasks.forEach { t ->
+            repository.tasksOn(day, includeOpenPast = single && day == today).filter { !it.done }.forEach { t ->
                 val at = t.remindAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }?.takeIf { it.toLocalDate() == day }?.toLocalTime()
                 val overdue = t.epochDay != null && t.epochDay < day.toEpochDay()
                 val name = t.text.replaceFirstChar { it.uppercase() }
@@ -403,7 +407,7 @@ class Assistant(
                         overdue -> "$name (overdue)"
                         else -> name
                     },
-                    MEETING_TASK.containsMatchIn(t.text.lowercase()),
+                    if (Companion.MEETING_TASK.containsMatchIn(t.text.lowercase())) MEETING_TASK else TASK,
                 )
             }
             val events = context?.let { ctx ->
@@ -411,61 +415,93 @@ class Assistant(
             }.orEmpty()
             events.forEach { e ->
                 all += if (e.allDay) {
-                    Item(day, -1, "${e.title} (all day)", true)
+                    Item(day, -1, e.title, OCCASION)
                 } else {
                     val t = java.time.Instant.ofEpochMilli(e.start).atZone(zone).toLocalTime()
-                    Item(day, t.toSecondOfDay(), "${e.title} at ${t.format(tf).lowercase()}", true)
+                    Item(day, t.toSecondOfDay(), "${e.title} at ${t.format(tf).lowercase()}", MEETING_EVENT)
                 }
             }
             d = d.plusDays(1)
         }
         val sorted = all.sortedWith(compareBy<Item> { it.day }.thenBy { it.sort })
-        val wanted = if (q.meetings) sorted.filter { it.meeting } else sorted
-        val noun = if (q.meetings) "meeting" else "task"
+        // What was asked for, and what's worth a short "also" line.
+        val (wanted, extra, noun, extraLabel) = when {
+            q.events -> Quad(sorted.filter { it.kind == MEETING_EVENT || it.kind == OCCASION }, emptyList<Item>(), "event", "")
+            q.meetings -> Quad(
+                sorted.filter { it.kind == MEETING_EVENT || it.kind == MEETING_TASK },
+                sorted.filter { it.kind == OCCASION },
+                "meeting",
+                "Also on your calendar",
+            )
+            else -> Quad(
+                sorted.filter { it.kind == TASK || it.kind == MEETING_TASK },
+                sorted.filter { it.kind == MEETING_EVENT || it.kind == OCCASION },
+                "task",
+                "On your calendar",
+            )
+        }
         fun dayName(x: LocalDate) = when (x) {
             today -> "today"
             today.plusDays(1) -> "tomorrow"
             else -> x.format(DateTimeFormatter.ofPattern("EEEE, d MMM", Locale.ENGLISH))
         }
+        fun shortDay(x: LocalDate) = when (x) {
+            today -> "today"
+            today.plusDays(1) -> "tomorrow"
+            else -> "on " + x.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH))
+        }
+        val days = java.time.temporal.ChronoUnit.DAYS.between(q.day, last) + 1
         val span = when {
             single -> dayName(q.day)
             q.until == q.day.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY)) && q.day == today -> "this week"
             q.day.dayOfWeek == java.time.DayOfWeek.MONDAY && q.until == q.day.plusDays(6) && q.day.isAfter(today) -> "next week"
-            else -> "in the next ${java.time.temporal.ChronoUnit.DAYS.between(q.day, last) + 1} days"
+            else -> "in the next $days days"
+        }
+        // "Durga Puja and Diwali on Saturday" — the secondary line, short.
+        fun extraLine(): String {
+            if (extra.isEmpty()) return ""
+            val parts = extra.groupBy { it.day }.entries.take(4).map { (day, items) ->
+                listText(items.take(3).map { it.text }) + (if (single) "" else " " + shortDay(day))
+            }
+            return "\n$extraLabel: " + parts.joinToString("; ") + (if (extra.groupBy { it.day }.size > 4) "; and more." else ".")
         }
 
         // "When is my next meeting?" — just the next one still to come.
         if (q.first) {
             val next = wanted.firstOrNull { it.day.isAfter(today) || it.sort < 0 || it.sort >= nowSec }
-                ?: return "No ${noun}s coming up $span."
+                ?: return "No ${noun}s coming up $span." + extraLine()
             return "Your next $noun is ${next.text}, ${dayName(next.day)}."
         }
 
         if (wanted.isEmpty()) {
-            val nothing = if (q.meetings) "No meetings $span" else "Nothing planned $span"
-            // No meetings, but there are tasks: say so instead of a flat "no".
-            if (q.meetings && sorted.isNotEmpty()) {
-                return "$nothing. You do have ${count(sorted.size, "task")}: " + listText(sorted.take(5).map { it.text }) +
-                    (if (sorted.size > 5) ", and more." else ".")
+            val nothing = when {
+                q.events -> "Nothing on your calendar $span."
+                q.meetings -> "No meetings $span."
+                single && q.day == today -> "Nothing left to do today. Enjoy it!"
+                else -> "No tasks $span."
             }
-            return if (single && q.day == today) "Nothing left to do today. Enjoy it!" else "$nothing."
+            return nothing + extraLine()
         }
-        if (single) {
-            val head = "${dayName(q.day).replaceFirstChar { it.uppercase() }} you have ${count(wanted.size, noun)}"
-            return "$head: " + listText(wanted.take(6).map { it.text }) + (if (wanted.size > 6) ", and ${wanted.size - 6} more." else ".")
-        }
-        val byDay = wanted.groupBy { it.day }
-        return buildString {
-            append("${count(wanted.size, noun).replaceFirstChar { it.uppercase() }} $span:")
-            byDay.entries.take(7).forEach { (day, items) ->
-                append("\n").append(dayName(day).replaceFirstChar { it.uppercase() }).append(" — ")
-                append(listText(items.take(4).map { it.text }))
-                if (items.size > 4) append(", and ${items.size - 4} more")
-                append(".")
+        val head = if (single) {
+            "${dayName(q.day).replaceFirstChar { it.uppercase() }} you have ${count(wanted.size, noun)}: " +
+                listText(wanted.take(6).map { it.text }) + (if (wanted.size > 6) ", and ${wanted.size - 6} more." else ".")
+        } else {
+            buildString {
+                append("${count(wanted.size, noun).replaceFirstChar { it.uppercase() }} $span:")
+                val byDay = wanted.groupBy { it.day }
+                byDay.entries.take(7).forEach { (day, items) ->
+                    append("\n").append(dayName(day).replaceFirstChar { it.uppercase() }).append(" — ")
+                    append(listText(items.take(4).map { it.text + if (it.kind == OCCASION) " (all day)" else "" }))
+                    if (items.size > 4) append(", and ${items.size - 4} more")
+                    append(".")
+                }
+                if (byDay.size > 7) append("\n…and more after that.")
             }
-            if (byDay.size > 7) append("\n…and more after that.")
         }
+        return head + extraLine()
     }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     private fun count(n: Int, noun: String) = if (n == 1) "one $noun" else "$n ${noun}s"
 
