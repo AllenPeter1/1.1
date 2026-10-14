@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.allenpeter.dailytracker.data.db.TaskEntity
@@ -295,20 +296,23 @@ fun TasksScreen(
 private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, onBell: () -> Unit) {
     val hour = LocalTime.now().hour // read on every redraw, so it follows the clock
     Row(verticalAlignment = Alignment.CenterVertically) {
-        SkyIcon(hour = hour)
-        Spacer(Modifier.width(12.dp))
+        SkyIcon(hour = hour, size = 48.dp)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
                 Dates.headerDate(state.today),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            Text(
+            OneLineText(
                 Dates.greeting(hour),
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.semantics { heading() },
             )
         }
+        Spacer(Modifier.width(8.dp))
         BellButton(count = state.alerts.size, overdue = state.alerts.any { it.overdue }, onClick = onBell)
         Spacer(Modifier.width(8.dp))
         HeaderIconButton(Icons.Rounded.Search, "Search tasks and entries", onSearch)
@@ -506,6 +510,23 @@ private fun previewOf(text: String, currencyCode: String): String? {
         is SmartResult.Ask -> "Question — tap + to ask"
         SmartResult.Empty -> null
     }
+}
+
+/** Keeps a heading on one line: the text shrinks a little on narrow phones instead of wrapping. */
+@Composable
+private fun OneLineText(text: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+    var scale by remember(text) { mutableStateOf(1f) }
+    Text(
+        text,
+        style = style.copy(
+            fontSize = if (style.fontSize.isSpecified) style.fontSize * scale else style.fontSize,
+            lineHeight = if (style.lineHeight.isSpecified) style.lineHeight * scale else style.lineHeight,
+        ),
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier,
+        onTextLayout = { r -> if (r.hasVisualOverflow && scale > 0.6f) scale *= 0.92f },
+    )
 }
 
 @Composable

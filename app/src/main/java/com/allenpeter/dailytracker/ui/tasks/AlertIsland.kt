@@ -10,6 +10,15 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -85,6 +94,7 @@ private val IslandText = Color(0xFFF5F5F7)
 private val IslandMuted = Color(0xFFA1A1AA)
 private val Overdue = Color(0xFFFF6B5E)
 private val Reminder = Color(0xFFFFB547)
+private val AllClear = Color(0xFF34D399)
 
 /** Bell in the header with a count badge; it gives a little ring when something needs attention. */
 @Composable
@@ -170,27 +180,32 @@ fun AlertIsland(
         }
         AnimatedVisibility(
             visible = mode != IslandMode.HIDDEN,
-            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.4f) + fadeIn(),
-            exit = scaleOut(tween(180), targetScale = 0.4f) + fadeOut(tween(180)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 6.dp, start = 12.dp, end = 12.dp),
+            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.4f, transformOrigin = TransformOrigin(0.5f, 0f)) + fadeIn(),
+            exit = scaleOut(tween(180), targetScale = 0.4f, transformOrigin = TransformOrigin(0.5f, 0f)) + fadeOut(tween(180)),
+            modifier = Modifier.align(Alignment.TopCenter),
         ) {
             AnimatedContent(
                 targetState = mode == IslandMode.OPEN,
                 transitionSpec = {
-                    (fadeIn(tween(220, delayMillis = 90)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.85f))
-                        .togetherWith(fadeOut(tween(90)))
+                    (
+                        fadeIn(tween(240, delayMillis = 80)) +
+                            scaleIn(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f))
+                        ).togetherWith(fadeOut(tween(90)) + scaleOut(tween(120), targetScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 0f)))
                 },
                 contentAlignment = Alignment.TopCenter,
                 label = "island",
             ) { open ->
                 if (open) {
-                    Expanded(alerts, today, onClose = { onMode(IslandMode.HIDDEN) }, onToggle = {
-                        haptic.success()
-                        onToggle(it)
-                    }, onOpen = onOpen)
+                    Expanded(
+                        alerts = alerts,
+                        today = today,
+                        onClose = { onMode(IslandMode.HIDDEN) },
+                        onToggle = {
+                            haptic.success()
+                            onToggle(it)
+                        },
+                        onOpen = onOpen,
+                    )
                 } else {
                     Pill(alerts) {
                         haptic.click()
@@ -202,40 +217,51 @@ fun AlertIsland(
     }
 }
 
+/** The compact pill sits up in the status bar, centred like the phone's own camera island. */
 @Composable
 private fun Pill(alerts: List<TaskAlert>, onClick: () -> Unit) {
     val overdue = alerts.count { it.overdue }
     val reminders = alerts.size - overdue
+    val accent = if (overdue > 0) Overdue else Reminder
     val pulse = rememberInfiniteTransition(label = "pulse")
-    val dot by pulse.animateFloat(0.7f, 1.25f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
+    val dot by pulse.animateFloat(0.7f, 1.3f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
+    val shape = RoundedCornerShape(50)
     Row(
         Modifier
-            .clip(RoundedCornerShape(50))
+            .padding(top = 4.dp)
+            .height(34.dp)
+            .shadow(14.dp, shape, ambientColor = accent, spotColor = accent)
+            .clip(shape)
             .background(IslandBlack)
             .clickable(onClickLabel = "Show overdue tasks and reminders", onClick = onClick)
-            .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = 6.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(26.dp).clip(CircleShape).background((if (overdue > 0) Overdue else Reminder).copy(alpha = 0.2f)),
+            Modifier.size(24.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = if (overdue > 0) Overdue else Reminder, modifier = Modifier.size(16.dp))
+            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             listOfNotNull(
                 overdue.takeIf { it > 0 }?.let { "$it overdue" },
-                reminders.takeIf { it > 0 }?.let { if (it == 1) "1 reminder today" else "$it reminders today" },
+                reminders.takeIf { it > 0 }?.let { if (it == 1) "1 reminder" else "$it reminders" },
             ).joinToString(" · ").ifEmpty { "All caught up" },
             color = IslandText,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
         )
-        Spacer(Modifier.width(10.dp))
-        Box(Modifier.size(8.dp).scale(dot).clip(CircleShape).background(if (overdue > 0) Overdue else Reminder))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.size(7.dp).scale(dot).clip(CircleShape).background(accent))
     }
 }
 
+/**
+ * The open island, in the style of a music player's "now playing" card: a deep tinted surface
+ * lit by slowly drifting ambient light in the app's colour and the alert colour.
+ */
 @Composable
 private fun Expanded(
     alerts: List<TaskAlert>,
@@ -246,32 +272,103 @@ private fun Expanded(
 ) {
     val context = LocalContext.current
     val is24 = remember { android.text.format.DateFormat.is24HourFormat(context) }
+    val overdue = alerts.count { it.overdue }
+    val reminders = alerts.size - overdue
+    val accent = when {
+        overdue > 0 -> Overdue
+        reminders > 0 -> Reminder
+        else -> AllClear
+    }
+    val tone = MaterialTheme.colorScheme.primary
+    val base = lerp(tone, Color.Black, 0.62f)
+    val baseDeep = lerp(tone, Color.Black, 0.82f)
+    val drift = rememberInfiniteTransition(label = "ambient")
+    val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(6_000, easing = LinearEasing), RepeatMode.Reverse), label = "t")
+    val shape = RoundedCornerShape(32.dp)
+
     Column(
         Modifier
+            .statusBarsPadding()
+            .padding(top = 6.dp, start = 12.dp, end = 12.dp)
             .fillMaxWidth()
-            .clip(RoundedCornerShape(32.dp))
-            .background(IslandBlack)
-            .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 14.dp),
+            .shadow(28.dp, shape, ambientColor = tone, spotColor = tone)
+            .clip(shape)
+            .drawBehind {
+                drawRect(Brush.linearGradient(listOf(base, baseDeep), start = Offset.Zero, end = Offset(size.width, size.height)))
+                // Two soft lights drifting in opposite directions — the "ambient light" glow.
+                val r1 = size.width * 0.75f
+                val c1 = Offset(size.width * (0.1f + 0.5f * t), size.height * 0.05f)
+                drawCircle(Brush.radialGradient(listOf(tone.copy(alpha = 0.75f), Color.Transparent), center = c1, radius = r1), r1, c1)
+                val r2 = size.width * 0.6f
+                val c2 = Offset(size.width * (0.95f - 0.4f * t), size.height * 0.95f)
+                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.38f), Color.Transparent), center = c2, radius = r2), r2, c2)
+            }
+            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.04f))), shape)
+            .padding(16.dp),
     ) {
+        // Header: an "artwork" tile with the count, like the album cover in a player.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Needs your attention", color = IslandText, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Box(
-                Modifier.size(34.dp).clip(CircleShape).clickable(onClickLabel = "Close", onClick = onClose),
+                Modifier
+                    .size(64.dp)
+                    .shadow(10.dp, RoundedCornerShape(18.dp), spotColor = accent)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Brush.linearGradient(listOf(accent, lerp(accent, tone, 0.55f)))),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = IslandMuted, modifier = Modifier.size(20.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        if (alerts.isEmpty()) Icons.Rounded.CheckCircle else Icons.Rounded.Notifications,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    if (alerts.isNotEmpty()) {
+                        Text("${alerts.size}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 22.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when {
+                        alerts.isEmpty() -> "All caught up"
+                        overdue > 0 -> if (overdue == 1) "1 task overdue" else "$overdue tasks overdue"
+                        else -> if (reminders == 1) "1 reminder today" else "$reminders reminders today"
+                    },
+                    color = IslandText,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    listOfNotNull(
+                        reminders.takeIf { overdue > 0 && it > 0 }?.let { if (it == 1) "1 reminder today" else "$it reminders today" },
+                        Dates.headerDate(today),
+                    ).joinToString(" · ").ifEmpty { "Nothing overdue, no reminders left" },
+                    color = IslandMuted,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.12f))
+                    .clickable(onClickLabel = "Close", onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = IslandText, modifier = Modifier.size(18.dp))
             }
         }
-        if (alerts.isEmpty()) {
-            Row(Modifier.padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(10.dp))
-                Text("All caught up — nothing overdue and no reminders left today.", color = IslandMuted, style = MaterialTheme.typography.bodyMedium)
-            }
-        } else {
+
+        if (alerts.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
             Column(
-                Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                Modifier.heightIn(max = 330.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 alerts.forEach { a -> AlertRow(a, today, is24, onToggle, onOpen) }
             }
@@ -288,30 +385,35 @@ private fun AlertRow(a: TaskAlert, today: LocalDate, is24: Boolean, onToggle: (T
     } else {
         val time = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime() }
         val past = t.remindAt != null && t.remindAt < System.currentTimeMillis()
-        (if (past) "Reminder rang · " else "Reminder · ") + (time?.let { ReminderTimes.timeLabel(it, is24) } ?: "today")
+        (if (past) "Rang at " else "Reminder · ") + (time?.let { ReminderTimes.timeLabel(it, is24) } ?: "today")
     }
+    val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.09f))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
             .clickable(onClickLabel = "Open task") { onOpen(t) }
-            .padding(vertical = 8.dp),
+            .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(32.dp).clip(CircleShape).clickable(onClickLabel = "Mark done") { onToggle(t) },
+            Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = "Mark done") { onToggle(t) },
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Rounded.RadioButtonUnchecked, contentDescription = "Mark done", tint = IslandMuted, modifier = Modifier.size(22.dp))
+            Icon(Icons.Rounded.RadioButtonUnchecked, contentDescription = "Mark done", tint = IslandText.copy(alpha = 0.8f), modifier = Modifier.size(22.dp))
         }
-        Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(t.text, color = IslandText, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(if (a.overdue) Icons.Rounded.ErrorOutline else Icons.Rounded.Alarm, contentDescription = null, tint = color, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(detail, color = color, style = MaterialTheme.typography.labelMedium)
-            }
+            Text(detail, color = IslandMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.size(30.dp).clip(CircleShape).background(color.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (a.overdue) Icons.Rounded.ErrorOutline else Icons.Rounded.Alarm, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         }
     }
 }
