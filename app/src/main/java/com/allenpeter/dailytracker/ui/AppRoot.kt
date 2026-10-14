@@ -5,6 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
@@ -230,6 +235,10 @@ fun AppRoot(
             submit = { text, day ->
                 assistantVm.handle(text, SmsCapture.SOURCE_QUICK, day, showSheet = false) { r -> afterAdd(r, viaSheet = false) }
             },
+            open = {
+                haptic.click()
+                assistantVm.openChat()
+            },
         )
     }
     fun pasteSms() {
@@ -336,6 +345,19 @@ fun AppRoot(
                     onTab = { navController.navigateTab(it) },
                     onAdd = { showChooser = true },
                 )
+            }
+
+            // "Ask AI": the Daysum assistant, one tap away on every main screen.
+            AnimatedVisibility(
+                visible = showBottomBar && chat.isEmpty() && snackbar.currentSnackbarData == null,
+                enter = scaleIn(initialScale = 0.6f) + fadeIn(),
+                exit = scaleOut(targetScale = 0.6f) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 104.dp),
+            ) {
+                AskAiButton(onClick = assistantController.open)
             }
 
             SnackbarHost(
@@ -482,6 +504,42 @@ private fun FloatingNav(currentRoute: String?, onTab: (String) -> Unit, onAdd: (
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(30.dp))
         }
+    }
+}
+
+/** Floating "Ask AI" pill that opens the same Daysum assistant chat. */
+@Composable
+private fun AskAiButton(onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val glow = androidx.compose.animation.core.rememberInfiniteTransition(label = "ai")
+    val shine by glow.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(tween(2400), androidx.compose.animation.core.RepeatMode.Reverse),
+        label = "shine",
+    )
+    val shape = RoundedCornerShape(26.dp)
+    Row(
+        Modifier
+            .shadow(12.dp, shape, spotColor = primary)
+            .clip(shape)
+            .background(
+                androidx.compose.ui.graphics.Brush.linearGradient(
+                    listOf(primary, androidx.compose.ui.graphics.lerp(primary, Color(0xFF8B5CF6), 0.35f + 0.4f * shine)),
+                ),
+            )
+            .clickable(onClickLabel = "Open the Daysum assistant", onClick = onClick)
+            .padding(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Rounded.AutoAwesome,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = 12f * shine },
+        )
+        Spacer(Modifier.width(8.dp))
+        Text("Ask AI", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
     }
 }
 

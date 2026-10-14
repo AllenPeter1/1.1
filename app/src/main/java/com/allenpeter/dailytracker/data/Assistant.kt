@@ -213,7 +213,6 @@ class Assistant(
             val cats = repository.spentByCategory(range).take(3)
             val done = repository.tasksDoneBetween(range)
             val due = repository.tasksDueBetween(range)
-            val streak = settingsRepository.current().streak.shownOn(today.toEpochDay())
             buildString {
                 append(q.period.heading).append(": ")
                 if (spent == 0L && earned == 0L) {
@@ -230,7 +229,6 @@ class Assistant(
                     append(".")
                 }
                 if (due > 0) append("\nTasks: $done of $due done.")
-                if (streak >= 2) append("\n$streak-day streak. Keep it going!")
             }
         }
         is Question.TopCategories -> {

@@ -67,7 +67,7 @@ data class AppSettings(
     /** Voice chosen in Settings (TextToSpeech voice name); null = best one available. */
     val voiceName: String? = null,
     /** 1.0 = the engine's normal pace. */
-    val speechRate: Float = 1.0f,
+    val speechRate: Float = Speaker.DEFAULT_RATE,
     /** Sunday-evening summary notification. */
     val weeklySummary: Boolean = true,
     /** Notify at 80% and 100% of the monthly budget. */
@@ -132,8 +132,9 @@ class SettingsRepository(private val context: Context) {
                 smsAuto = p[Keys.smsAuto] ?: false,
                 // The Sunday summary and budget alerts are always on; talking back is the user's choice (Yes by default).
                 speakReplies = p[Keys.speakReplies] ?: true,
-                voiceName = p[Keys.voiceName],
-                speechRate = p[Keys.speechRate] ?: 1.0f,
+                // One clear voice at a brisk pace for everyone (the voice picker was removed).
+                voiceName = null,
+                speechRate = Speaker.DEFAULT_RATE,
                 weeklySummary = true,
                 budgetAlerts = true,
                 streak = Streak(p[Keys.streakCurrent] ?: 0, p[Keys.streakBest] ?: 0, p[Keys.streakLast] ?: Streak.NONE.lastDay),

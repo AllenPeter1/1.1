@@ -187,7 +187,8 @@ class Speaker(private val context: Context) {
 
     companion object {
         const val GOOGLE_TTS = "com.google.android.tts"
-        const val DEFAULT_RATE = 1.0f
+        /** A little quicker than the engine's normal pace — sounds more like a person talking. */
+        const val DEFAULT_RATE = 1.2f
         const val PHONE_AUTO = "phone:auto"
         /** First answer includes loading the voice (a second or two on most phones). */
         private const val WATCHDOG_MS = 12_000L

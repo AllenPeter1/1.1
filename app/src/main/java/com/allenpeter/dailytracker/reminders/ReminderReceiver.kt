@@ -57,7 +57,7 @@ class ReminderReceiver : BroadcastReceiver() {
                                 spentCents = c.repository.spentOnce(week),
                                 lastWeekCents = c.repository.spentOnce(lastWeek),
                                 tasksDone = c.repository.tasksDoneBetween(week),
-                                streak = settings.streak.shownOn(today.toEpochDay()),
+                                streak = 0, // streaks aren't shown any more
                                 fmt = { Money.format(it, settings.currencyCode) },
                             )
                             Notifications.showWeekly(context, "Your week with Daysum", text)

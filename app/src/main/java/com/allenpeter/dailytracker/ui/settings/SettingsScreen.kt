@@ -135,7 +135,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, VOICE }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT }
 
 @Composable
 fun SettingsScreen() {
@@ -143,7 +143,6 @@ fun SettingsScreen() {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val backupPlace by vm.backupPlace.collectAsStateWithLifecycle()
-    val voices by vm.voices.collectAsStateWithLifecycle()
     val messenger = LocalMessenger.current
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
@@ -270,41 +269,6 @@ fun SettingsScreen() {
                 checked = s.speakReplies,
                 onCheckedChange = vm::setSpeakReplies,
             )
-            val voiceFailed = remember(resumes, dialog) { vm.builtInVoiceFailed() }
-            if (!s.speakReplies) {
-                // Nothing else to set up when the assistant doesn't talk.
-            } else if (voiceFailed) {
-                SettingRow(
-                    Icons.Rounded.Tune,
-                    "Assistant voice",
-                    "The built-in voice couldn't start on this phone, so your phone's voice is used. Tap to try again.",
-                ) {
-                    vm.retryBuiltInVoice()
-                    resumes++
-                }
-            } else SettingRow(
-                Icons.Rounded.Tune,
-                "Assistant voice",
-                (
-                    voices.firstOrNull { it.name == (s.voiceName ?: vm.defaultVoiceId()) }?.label
-                        ?: com.allenpeter.dailytracker.data.BuiltInVoice.OPTIONS.firstOrNull { it.id == (s.voiceName ?: vm.defaultVoiceId()) }?.name
-                        ?: "Your phone's voice"
-                    ) + " · " + rateLabel(s.speechRate),
-            ) {
-                vm.loadVoices()
-                dialog = SettingsDialog.VOICE
-            }
-            if (s.speakReplies) {
-                val problem = remember(resumes, dialog) { vm.voiceProblem() }
-                SettingRow(
-                    Icons.Rounded.PlayArrow,
-                    "Test the voice",
-                    problem ?: "Plays a short sentence. Can't hear it? Turn up the media volume.",
-                ) {
-                    if (vm.mediaMuted()) messenger.show("Media volume is off. Turn it up, then test again.")
-                    vm.previewVoice(s.voiceName ?: vm.defaultVoiceId(), s.speechRate)
-                }
-            }
         }
 
         // ---- Reminders ----
@@ -353,17 +317,6 @@ fun SettingsScreen() {
                             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")),
                         )
                     }
-                }
-            }
-            SettingRow(
-                Icons.Rounded.NotificationAdd,
-                "Send a test reminder",
-                "Rings in about 1 minute so you can check it works on this phone",
-            ) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsOn) {
-                    notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    vm.sendTestReminder()
                 }
             }
         }
@@ -600,32 +553,6 @@ fun SettingsScreen() {
                 vm.eraseAll()
             },
         )
-        SettingsDialog.VOICE -> VoiceDialog(
-            voices = voices,
-            currentName = cur.voiceName ?: vm.defaultVoiceId(),
-            currentRate = cur.speechRate,
-            hasGoogle = vm.hasGoogleVoices(),
-            onPreview = vm::previewVoice,
-            onDismiss = {
-                vm.stopVoice()
-                dialog = SettingsDialog.NONE
-            },
-            onSave = { name, rate ->
-                vm.stopVoice()
-                vm.setVoice(name, rate)
-                dialog = SettingsDialog.NONE
-            },
-            onOpenSystem = {
-                runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            },
-            onGetGoogle = {
-                runCatching {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.tts")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    )
-                }
-            },
-        )
         SettingsDialog.SMS_INFO -> AlertDialog(
             onDismissRequest = { dialog = SettingsDialog.NONE },
             title = { Text("Add bank SMS automatically?") },
@@ -663,104 +590,6 @@ private fun openNotificationSettings(context: android.content.Context) {
         context.startActivity(
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
         )
-    }
-}
-
-private val RATES = listOf(0.85f to "Slow", 1.0f to "Normal", 1.12f to "Brisk", 1.25f to "Fast")
-
-private fun rateLabel(rate: Float): String = RATES.minByOrNull { kotlin.math.abs(it.first - rate) }?.second ?: "Normal"
-
-/** Pick the assistant's voice and speed; tap a voice to hear it. */
-@Composable
-private fun VoiceDialog(
-    voices: List<com.allenpeter.dailytracker.data.Speaker.VoiceOption>,
-    currentName: String?,
-    currentRate: Float,
-    hasGoogle: Boolean,
-    onPreview: (String?, Float) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (String?, Float) -> Unit,
-    onOpenSystem: () -> Unit,
-    onGetGoogle: () -> Unit,
-) {
-    var name by rememberSaveable { mutableStateOf(currentName) }
-    var rate by rememberSaveable { mutableStateOf(currentRate) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Voice & speed") },
-        text = {
-            Column {
-                Text("Speed", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RATES.forEach { (r, label) ->
-                        val on = kotlin.math.abs(r - rate) < 0.01f
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (on) MaterialTheme.colorScheme.primaryContainer else Tracker.colors.card2)
-                                .selectable(selected = on, role = Role.RadioButton) {
-                                    rate = r
-                                    onPreview(name, r)
-                                }
-                                .padding(vertical = 8.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Text("Voice — tap one to hear it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LazyColumn(Modifier.heightIn(max = 280.dp).selectableGroup()) {
-                    items(voices, key = { it.name }) { v ->
-                        VoiceRow(v.label, v.detail, name == v.name) {
-                            name = v.name
-                            onPreview(v.name, rate)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Built-in voices work offline and sound the same on every phone. " +
-                        if (hasGoogle) "Phone voices depend on your phone's speech settings." else "Phone voices on this phone may sound robotic.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    com.allenpeter.dailytracker.data.BuiltInVoice.CREDITS,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Tracker.colors.faint,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Row {
-                    if (!hasGoogle) TextButton(onClick = onGetGoogle) { Text("Get Google voices") }
-                    TextButton(onClick = onOpenSystem) { Text("Speech settings") }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(name, rate) }) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
-@Composable
-private fun VoiceRow(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Column(Modifier.weight(1f).padding(start = 10.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.Rounded.PlayArrow, contentDescription = "Play sample", tint = MaterialTheme.colorScheme.primary)
     }
 }
 

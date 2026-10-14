@@ -96,6 +96,8 @@ class AssistantController(
     val listen: () -> Unit,
     /** [defaultDay] is used for tasks typed without a date (Today tab → today, Upcoming → tomorrow). */
     val submit: (text: String, defaultDay: LocalDate?) -> Unit,
+    /** Opens the assistant chat (the "Ask AI" button). */
+    val open: () -> Unit = {},
 )
 
 val LocalAssistant = staticCompositionLocalOf { AssistantController(listen = {}, submit = { _, _ -> }) }
@@ -157,6 +159,19 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
         _chat.value = _chat.value.map {
             if (it === r) it.copy(reply = r.reply + " — undone", spoken = "Undone.", undo = null, entryId = null, taskId = null) else it
         }
+    }
+
+    /** Opens the chat with a short hello, ready for typing or the mic. */
+    fun openChat() {
+        if (_chat.value.isNotEmpty()) return
+        _chat.value = listOf(
+            AssistantReply(
+                heard = "",
+                reply = "Hi! I'm your Daysum assistant. Add a task (\u201ccall mom tomorrow 6pm\u201d), log money " +
+                    "(\u201ccoffee 15\u201d), or ask me anything about your day and spending.",
+                kind = AssistantReply.Kind.ANSWER,
+            ),
+        )
     }
 
     fun dismiss() {
@@ -388,7 +403,7 @@ fun AssistantSheet(
 private fun Turn(turn: AssistantReply, showActions: Boolean, onUndo: () -> Unit, onEdit: () -> Unit) {
     val c = Tracker.colors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        if (turn.heard.isNotBlank()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Text(
                 turn.heard,
                 style = MaterialTheme.typography.bodyLarge,

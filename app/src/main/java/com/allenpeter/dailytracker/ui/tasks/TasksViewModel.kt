@@ -37,9 +37,12 @@ data class HomeUiState(
     val lists: List<String> = emptyList(),
     /** Selected list filter; null = all tasks. */
     val list: String? = null,
-    /** Days in a row with something done. */
-    val streak: Int = 0,
+    /** For the bell: overdue tasks first, then today's reminders still to come or just missed. */
+    val alerts: List<TaskAlert> = emptyList(),
 )
+
+/** One line in the bell / island: an overdue task or a reminder set for today. */
+data class TaskAlert(val task: TaskEntity, val overdue: Boolean)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TasksViewModel(
@@ -105,7 +108,7 @@ class TasksViewModel(
             budget = BudgetStatus.of(settings.budgetCents, spentMonth, day),
             lists = lists,
             list = selectedList,
-            streak = settings.streak.shownOn(day.toEpochDay()),
+            alerts = alertsFor(everything, day),
             counts = mapOf(
                 TaskTab.TODAY to todayList.count { !it.done },
                 TaskTab.UPCOMING to upcoming.size,
@@ -113,6 +116,18 @@ class TasksViewModel(
             ),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    private fun alertsFor(tasks: List<TaskEntity>, day: LocalDate): List<TaskAlert> {
+        val e = day.toEpochDay()
+        val zone = java.time.ZoneId.systemDefault()
+        val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val open = tasks.filter { !it.done }
+        val overdue = open.filter { it.epochDay != null && it.epochDay < e }.sortedBy { it.epochDay }
+        val reminders = open.filter { t -> t !in overdue && t.remindAt != null && t.remindAt in start until end }
+            .sortedBy { it.remindAt }
+        return overdue.map { TaskAlert(it, overdue = true) } + reminders.map { TaskAlert(it, overdue = false) }
+    }
 
     fun refreshDate() {
         today.value = LocalDate.now()

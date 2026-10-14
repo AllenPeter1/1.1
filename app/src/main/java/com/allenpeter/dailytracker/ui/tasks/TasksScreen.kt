@@ -28,7 +28,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -89,7 +88,7 @@ import com.allenpeter.dailytracker.ui.theme.Tracker
 import java.time.LocalTime
 
 /** Bottom padding so the last item clears the floating navigation bar. */
-val NavClearance = 120.dp
+val NavClearance = 168.dp
 
 @Composable
 fun TasksScreen(
@@ -133,6 +132,23 @@ fun TasksScreen(
     }
     val assistant = LocalAssistant.current
 
+    // The bell's island: a short peek when the app opens with something overdue, and the full list on tap.
+    var island by remember { mutableStateOf(IslandMode.HIDDEN) }
+    LaunchedEffect(state.loading, state.alerts.isNotEmpty()) {
+        if (!state.loading && state.alerts.isNotEmpty() && !peekedThisLaunch) {
+            peekedThisLaunch = true
+            kotlinx.coroutines.delay(600)
+            if (island == IslandMode.HIDDEN) island = IslandMode.PEEK
+        }
+    }
+    LaunchedEffect(island) {
+        if (island == IslandMode.PEEK) {
+            kotlinx.coroutines.delay(4_500)
+            island = IslandMode.HIDDEN
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -141,7 +157,13 @@ fun TasksScreen(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = NavClearance),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "header") { HomeHeader(state, onSearch) }
+        item(key = "header") {
+            HomeHeader(
+                state = state,
+                onSearch = onSearch,
+                onBell = { island = if (island == IslandMode.OPEN) IslandMode.HIDDEN else IslandMode.OPEN },
+            )
+        }
         item(key = "hero") { HeroCard(state, onOpenDaybook) }
         item(key = "add") {
             QuickAddField(
@@ -238,6 +260,19 @@ fun TasksScreen(
         }
     }
 
+    AlertIsland(
+        mode = island,
+        alerts = state.alerts,
+        today = state.today,
+        onMode = { island = it },
+        onToggle = { toggle(it) },
+        onOpen = {
+            island = IslandMode.HIDDEN
+            editing = it
+        },
+    )
+    }
+
     editing?.let { task ->
         TaskSheet(
             initial = task,
@@ -257,7 +292,7 @@ fun TasksScreen(
 }
 
 @Composable
-private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit) {
+private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, onBell: () -> Unit) {
     val hour = LocalTime.now().hour // read on every redraw, so it follows the clock
     Row(verticalAlignment = Alignment.CenterVertically) {
         SkyIcon(hour = hour)
@@ -274,10 +309,8 @@ private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit) {
                 modifier = Modifier.semantics { heading() },
             )
         }
-        if (state.streak >= 1) {
-            StreakBadge(state.streak)
-            Spacer(Modifier.width(8.dp))
-        }
+        BellButton(count = state.alerts.size, overdue = state.alerts.any { it.overdue }, onClick = onBell)
+        Spacer(Modifier.width(8.dp))
         HeaderIconButton(Icons.Rounded.Search, "Search tasks and entries", onSearch)
     }
 }
@@ -472,23 +505,6 @@ private fun previewOf(text: String, currencyCode: String): String? {
         ).joinToString(" · ")
         is SmartResult.Ask -> "Question — tap + to ask"
         SmartResult.Empty -> null
-    }
-}
-
-@Composable
-private fun StreakBadge(days: Int) {
-    val warm = Tracker.colors.warning
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(warm.copy(alpha = 0.14f))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .semantics { contentDescription = "$days day streak" },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = warm, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("$days", style = NumberStyles.small, color = warm)
     }
 }
 
