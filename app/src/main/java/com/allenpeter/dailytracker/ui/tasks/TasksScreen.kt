@@ -142,6 +142,21 @@ fun TasksScreen(
             if (island == IslandMode.HIDDEN) island = IslandMode.PEEK
         }
     }
+    // A new reminder or overdue task: the bell rings, the phone buzzes and the island peeks.
+    val haptics = com.allenpeter.dailytracker.ui.rememberHaptics()
+    var ringKey by remember { mutableStateOf(0) }
+    val alertIds = state.alerts.map { it.task.id }
+    LaunchedEffect(state.loading, alertIds) {
+        if (state.loading) return@LaunchedEffect
+        val ids = alertIds.toSet()
+        val seen = vm.seenAlerts
+        if (seen != null && (ids - seen).isNotEmpty()) {
+            ringKey++
+            haptics.alert()
+            if (island == IslandMode.HIDDEN) island = IslandMode.PEEK
+        }
+        vm.seenAlerts = ids
+    }
     LaunchedEffect(island) {
         if (island == IslandMode.PEEK) {
             kotlinx.coroutines.delay(4_500)
@@ -162,6 +177,7 @@ fun TasksScreen(
             HomeHeader(
                 state = state,
                 onSearch = onSearch,
+                ringKey = ringKey,
                 onBell = { island = if (island == IslandMode.OPEN) IslandMode.HIDDEN else IslandMode.OPEN },
             )
         }
@@ -293,7 +309,7 @@ fun TasksScreen(
 }
 
 @Composable
-private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, onBell: () -> Unit) {
+private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, onBell: () -> Unit) {
     val hour = LocalTime.now().hour // read on every redraw, so it follows the clock
     Row(verticalAlignment = Alignment.CenterVertically) {
         SkyIcon(hour = hour, size = 48.dp)
@@ -313,7 +329,7 @@ private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, onBell: () -> U
             )
         }
         Spacer(Modifier.width(8.dp))
-        BellButton(count = state.alerts.size, overdue = state.alerts.any { it.overdue }, onClick = onBell)
+        BellButton(count = state.alerts.size, overdue = state.alerts.any { it.overdue }, ringKey = ringKey, onClick = onBell)
         Spacer(Modifier.width(8.dp))
         HeaderIconButton(Icons.Rounded.Search, "Search tasks and entries", onSearch)
     }
@@ -490,7 +506,11 @@ private fun QuickAddField(
 /** "Expense · AED 15.00 · Food" / "Task · Tomorrow · 10:00 AM" / "Question". */
 private fun previewOf(text: String, currencyCode: String): String? {
     val today = LocalDate.now()
-    return when (val r = SmartInput.parse(text, today)) {
+    val parsed = SmartInput.parse(text, today)
+    if (com.allenpeter.dailytracker.domain.Knowledge.understand(text, parsed, today) != null) return "Question — tap + to ask"
+    val all = com.allenpeter.dailytracker.domain.SmartSplit.parseAll(text, today)
+    if (all.size > 1) return "${all.size} items — tap + to add them all"
+    return when (val r = parsed) {
         is SmartResult.AddMoney -> listOfNotNull(
             if (r.type == TxType.INCOME) "Income" else "Expense",
             Money.format(r.amountCents, currencyCode),

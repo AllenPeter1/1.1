@@ -163,6 +163,7 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
 
     /** Opens the chat with a short hello, ready for typing or the mic. */
     fun openChat() {
+        warmUp()
         if (_chat.value.isNotEmpty()) return
         _chat.value = listOf(
             AssistantReply(

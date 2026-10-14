@@ -42,6 +42,13 @@ class Haptics(context: Context) {
         }
     }
 
+    /** The bell: a new reminder or overdue task — ding-ding, like a little bell. */
+    fun alert() {
+        if (!enabled) return
+        val v = vibrator ?: return
+        runCatching { v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 55, 90, 55, 90, 110), -1)) }
+    }
+
     /** Delete: one heavy bump. */
     fun heavy() = play(VibrationEffect.EFFECT_HEAVY_CLICK, 45)
 

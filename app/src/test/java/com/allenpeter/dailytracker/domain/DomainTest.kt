@@ -579,3 +579,78 @@ class SpokenNumbersTest {
         assertEquals(Question.Spent(AskPeriod.MONTH, null), (p("what is my overall expense") as SmartResult.Ask).question)
     }
 }
+
+class SmartSplitTest {
+    private val today = LocalDate.of(2026, 10, 14)
+    private val now = java.time.LocalTime.of(10, 30)
+    private fun all(s: String) = SmartSplit.parseAll(s, today, now)
+    private fun times(s: String) = all(s).map { (it as SmartResult.AddTask).time }
+    private fun at(h: Int, m: Int = 0) = java.time.LocalTime.of(h, m)
+
+    @Test fun twoTimesMakeTwoTasks() {
+        assertEquals(listOf(at(14), at(16)), times("schedule task tomorrow at 2 pm and 4 pm"))
+        assertEquals(listOf(at(14), at(16)), times("meeting tomorrow 2 and 4 pm"))
+        assertEquals(listOf(at(9), at(11), at(15)), times("standup at 9, 11 and 3 pm"))
+        assertEquals(listOf(at(15, 30), at(17, 15)), times("pick up kids at 3:30 pm and 5:15 pm on friday"))
+        assertTrue(all("schedule task tomorrow at 2 pm and 4 pm").all { (it as SmartResult.AddTask).day == today.plusDays(1) })
+    }
+
+    @Test fun twoDaysMakeTwoTasks() {
+        val r = all("dinner today and tomorrow at 8pm").map { it as SmartResult.AddTask }
+        assertEquals(listOf(today, today.plusDays(1)), r.map { it.day })
+        val gym = all("gym every monday and thursday 6pm").map { it as SmartResult.AddTask }
+        assertEquals(2, gym.size)
+        assertTrue(gym.all { it.repeat == Repeat.WEEKLY })
+    }
+
+    @Test fun severalItemsInOneSentence() {
+        val m = all("lunch 32 card, taxi 20 and groceries 150").map { (it as SmartResult.AddMoney).amountCents }
+        assertEquals(listOf(3200L, 2000L, 15000L), m)
+        val t = all("call mom at 5pm and pay bills tomorrow").map { (it as SmartResult.AddTask).text }
+        assertEquals(listOf("Call mom", "Pay bills"), t)
+    }
+
+    @Test fun keepsSingleThingsTogether() {
+        assertEquals(1, all("buy bread and milk tomorrow").size)
+        assertEquals(1, all("meeting with john and sarah tomorrow at 3pm").size)
+        assertEquals(1, all("coffee 15 and cake").size)
+        assertEquals(1, all("coffee 15").size)
+        assertTrue(all("how much did I spend this week").single() is SmartResult.Ask)
+    }
+}
+
+class KnowledgeTest {
+    private val today = LocalDate.of(2026, 10, 14)
+    private val now = java.time.LocalTime.of(10, 30)
+    private fun k(s: String) = Knowledge.understand(s, SmartInput.parse(s, today, now), today, now)
+    private fun topic(s: String) = (k(s) as? Knowledge.Result.Help)?.topic
+
+    @Test fun answersHowToQuestions() {
+        assertEquals("add_expense", topic("how do i add an expence?"))
+        assertEquals("backup", topic("can i keep backup in google drive"))
+        assertEquals("reminder_problem", topic("remainder not working"))
+        assertEquals("budget", topic("how to set limit for month"))
+        assertEquals("add_income", topic("my salary how to add"))
+        assertEquals("sms_safe", topic("is it safe to give sms permission"))
+        assertEquals("backup_phone", topic("i changed my phone how to get old data"))
+        assertEquals("custom_category", topic("can we make category"))
+    }
+
+    @Test fun smallTalkOffTopicAndNonsense() {
+        assertTrue(k("hi") is Knowledge.Result.SmallTalk)
+        assertTrue(k("thank you so much") is Knowledge.Result.SmallTalk)
+        assertTrue(k("what's the weather today") is Knowledge.Result.OffTopic)
+        assertTrue(k("who is the prime minister of india") is Knowledge.Result.OffTopic)
+        assertTrue(k("why is the sky blue") is Knowledge.Result.OffTopic)
+        assertTrue(k("asdfgh") is Knowledge.Result.Gibberish)
+        assertEquals("That's 100.", k("what is 25 times 4")?.answer)
+        assertTrue(k("when is my dentist appointment") is Knowledge.Result.FindTask)
+    }
+
+    @Test fun leavesCommandsAndDataQuestionsAlone() {
+        for (s in listOf("coffee 15", "call mom tomorrow 6pm", "buy milk", "how much did i spend this week", "what is my balance",
+            "weekly report", "gym every weekday 7am", "send backup file to boss tomorrow", "renew passport")) {
+            assertNull(s, k(s))
+        }
+    }
+}

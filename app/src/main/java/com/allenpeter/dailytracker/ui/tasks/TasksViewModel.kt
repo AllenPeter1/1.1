@@ -121,13 +121,17 @@ class TasksViewModel(
         val e = day.toEpochDay()
         val zone = java.time.ZoneId.systemDefault()
         val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-        val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         val open = tasks.filter { !it.done }
         val overdue = open.filter { it.epochDay != null && it.epochDay < e }.sortedBy { it.epochDay }
-        val reminders = open.filter { t -> t !in overdue && t.remindAt != null && t.remindAt in start until end }
+        // Reminders from today up to a week ahead, so a reminder shows in the bell as soon as it's set.
+        val weekEnd = day.plusDays(8).atStartOfDay(zone).toInstant().toEpochMilli()
+        val reminders = open.filter { t -> t !in overdue && t.remindAt != null && t.remindAt in start until weekEnd }
             .sortedBy { it.remindAt }
         return overdue.map { TaskAlert(it, overdue = true) } + reminders.map { TaskAlert(it, overdue = false) }
     }
+
+    /** Alerts the user has already been told about (null = not loaded yet), so only new ones ring. */
+    var seenAlerts: Set<Long>? = null
 
     fun refreshDate() {
         today.value = LocalDate.now()

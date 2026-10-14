@@ -98,12 +98,23 @@ private val AllClear = Color(0xFF34D399)
 
 /** Bell in the header with a count badge; it gives a little ring when something needs attention. */
 @Composable
-fun BellButton(count: Int, overdue: Boolean, onClick: () -> Unit) {
+fun BellButton(count: Int, overdue: Boolean, ringKey: Int, onClick: () -> Unit) {
     val haptic = rememberHaptics()
     val swing = remember { Animatable(0f) }
-    LaunchedEffect(count) {
-        if (count > 0) {
-            for (angle in listOf(18f, -16f, 12f, -8f, 4f, 0f)) swing.animateTo(angle, tween(90))
+    val active = count > 0
+    // While something is overdue or a reminder is waiting, the bell keeps ringing gently every few
+    // seconds; a new one ([ringKey] changes) gets a longer, stronger ring first.
+    LaunchedEffect(active, ringKey) {
+        if (!active) {
+            swing.snapTo(0f)
+            return@LaunchedEffect
+        }
+        var strong = ringKey > 0
+        while (true) {
+            val angles = if (strong) listOf(22f, -20f, 18f, -16f, 14f, -12f, 9f, -6f, 3f, 0f) else listOf(16f, -14f, 10f, -7f, 3f, 0f)
+            for (a in angles) swing.animateTo(a, tween(85))
+            strong = false
+            kotlinx.coroutines.delay(if (overdue) 2_500 else 4_000)
         }
     }
     Box {
@@ -334,7 +345,7 @@ private fun Expanded(
                     when {
                         alerts.isEmpty() -> "All caught up"
                         overdue > 0 -> if (overdue == 1) "1 task overdue" else "$overdue tasks overdue"
-                        else -> if (reminders == 1) "1 reminder today" else "$reminders reminders today"
+                        else -> if (reminders == 1) "1 reminder coming up" else "$reminders reminders coming up"
                     },
                     color = IslandText,
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -343,7 +354,7 @@ private fun Expanded(
                 )
                 Text(
                     listOfNotNull(
-                        reminders.takeIf { overdue > 0 && it > 0 }?.let { if (it == 1) "1 reminder today" else "$it reminders today" },
+                        reminders.takeIf { overdue > 0 && it > 0 }?.let { if (it == 1) "1 reminder coming up" else "$it reminders coming up" },
                         Dates.headerDate(today),
                     ).joinToString(" · ").ifEmpty { "Nothing overdue, no reminders left" },
                     color = IslandMuted,
@@ -385,7 +396,9 @@ private fun AlertRow(a: TaskAlert, today: LocalDate, is24: Boolean, onToggle: (T
     } else {
         val time = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalTime() }
         val past = t.remindAt != null && t.remindAt < System.currentTimeMillis()
-        (if (past) "Rang at " else "Reminder · ") + (time?.let { ReminderTimes.timeLabel(it, is24) } ?: "today")
+        val day = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+        val dayLabel = day?.takeIf { it != today }?.let { Dates.relativeDayLabel(it, today) + " " } ?: ""
+        (if (past) "Rang at " else "Reminder · ") + dayLabel + (time?.let { ReminderTimes.timeLabel(it, is24) } ?: "today")
     }
     val shape = RoundedCornerShape(18.dp)
     Row(

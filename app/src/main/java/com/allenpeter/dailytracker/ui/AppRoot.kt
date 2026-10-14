@@ -222,6 +222,11 @@ fun AppRoot(
         },
         onProblem = { messenger.show(it) },
     )
+    // Have the voice loaded a moment after the app opens, so even the first answer is quick.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(2_500)
+        assistantVm.warmUp()
+    }
     // Load the voice while the user is still talking, so the answer starts straight away.
     val listen: () -> Unit = remember(openMic) {
         {

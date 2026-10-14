@@ -47,6 +47,8 @@ class Speaker(private val context: Context) {
     /** Loads the chosen voice in the background so the first reply comes out without a pause. */
     fun warmUp(voiceName: String?) {
         if (BuiltInVoice.isBuiltIn(voiceName) && builtInReady()) send(VoiceService.ACTION_WARM_UP, voice = voiceName)
+        // Also get the phone's voice ready, so a fallback starts instantly too.
+        withTts { }
     }
     private var tts: TextToSpeech? = null
     private var ready = false
@@ -88,15 +90,16 @@ class Speaker(private val context: Context) {
             main.post { runCatching { tts?.stop() } }
             val request = System.currentTimeMillis()
             send(VoiceService.ACTION_SPEAK, clean, voiceName, rate, request)
-            // Safety net: if the built-in voice hasn't started within a few seconds, use the phone's voice.
+            // Like a person answering: if the built-in voice isn't talking within ~2 seconds (say it's
+            // still loading after the phone restarted), the phone's own voice answers instead.
             watchdog?.let { main.removeCallbacks(it) }
             val check = Runnable {
                 watchdog = null
                 val st = VoiceGuard.status(context)
                 val started = st != null && st.first == request && st.second in setOf("playing", "done", "failed")
                 if (!started) {
+                    // Only this answer switches voice; the built-in one keeps loading for the next.
                     send(VoiceService.ACTION_STOP)
-                    VoiceGuard.silent(context)
                     speakWithPhone(clean, null, rate)
                 }
             }
@@ -190,7 +193,7 @@ class Speaker(private val context: Context) {
         /** A little quicker than the engine's normal pace — sounds more like a person talking. */
         const val DEFAULT_RATE = 1.2f
         const val PHONE_AUTO = "phone:auto"
-        /** First answer includes loading the voice (a second or two on most phones). */
-        private const val WATCHDOG_MS = 12_000L
+        /** The longest pause before an answer is heard. */
+        private const val WATCHDOG_MS = 2_200L
     }
 }

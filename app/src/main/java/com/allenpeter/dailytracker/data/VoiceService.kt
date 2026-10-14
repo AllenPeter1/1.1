@@ -15,8 +15,11 @@ import java.io.File
  */
 class VoiceService : Service() {
 
-    private val voice by lazy {
-        BuiltInVoice(applicationContext).also { v -> v.onFailure = { text, _ -> idle.post { fallback(text) } } }
+    private val voice: BuiltInVoice get() = BuiltInVoice.shared(applicationContext)
+
+    override fun onCreate() {
+        super.onCreate()
+        voice.onFailure = { text, _ -> idle.post { fallback(text) } }
     }
 
     /** The phone's own voice, used only if the built-in one can't speak. */
@@ -55,7 +58,7 @@ class VoiceService : Service() {
                 runCatching { phoneTts?.stop() }
             }
         }
-        // Free the memory (~60 MB) a while after the last answer.
+        // Free the memory (~60 MB) a while after the last answer; until then answers start instantly.
         idle.removeCallbacks(stopWhenIdle)
         idle.postDelayed(stopWhenIdle, IDLE_MS)
         return START_NOT_STICKY
@@ -76,7 +79,7 @@ class VoiceService : Service() {
         const val EXTRA_REQUEST = "request"
         const val EXTRA_VOICE = "voice"
         const val EXTRA_RATE = "rate"
-        private const val IDLE_MS = 3 * 60_000L
+        private const val IDLE_MS = 15 * 60_000L
     }
 }
 
@@ -87,7 +90,8 @@ class VoiceService : Service() {
  * Plain files, so both processes see the same state.
  */
 object VoiceGuard {
-    private const val FILE = "voice_guard"
+    // v2: starts fresh, so phones marked "voice failed" by slow first loads get the built-in voice back.
+    private const val FILE = "voice_guard2"
     private const val MAX_FAILURES = 2
 
     private fun file(context: Context) = File(context.filesDir, FILE)

@@ -364,6 +364,8 @@ object SmartInput {
             Regex("\\bbalance\\b|\\bhow much (money )?(do i have|is left|have i got)\\b").containsMatchIn(q) -> Question.Balance
             Regex("\\b(earn|earned|income|receive|received|made)\\b").containsMatchIn(q) -> Question.Earned(p ?: AskPeriod.MONTH)
             Regex("\\b(spend|spent|spending|expenses?|cost)\\b").containsMatchIn(q) -> Question.Spent(p ?: AskPeriod.TODAY, categoryIn(q))
+            // "how much on transport this month?"
+            Regex("^how much\\b").containsMatchIn(q) && categoryIn(q) != null -> Question.Spent(p ?: AskPeriod.MONTH, categoryIn(q))
             Regex("\\b(task|tasks|to ?do|todos|plan|plans|agenda|schedule|on my list)\\b").containsMatchIn(q) ||
                 Regex("\\bwhat'?s on\\b").containsMatchIn(q) -> {
                 Question.Tasks(if (Regex("\\btomorrow\\b").containsMatchIn(q)) today.plusDays(1) else today)

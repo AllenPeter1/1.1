@@ -12,6 +12,9 @@ import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
 import com.allenpeter.dailytracker.domain.SmartInput
 import com.allenpeter.dailytracker.domain.SmartResult
+import com.allenpeter.dailytracker.domain.SmartSplit
+import com.allenpeter.dailytracker.domain.Knowledge
+import kotlinx.coroutines.flow.first
 import com.allenpeter.dailytracker.domain.Spoken
 import com.allenpeter.dailytracker.domain.TxType
 import java.time.LocalDate
@@ -94,7 +97,81 @@ class Assistant(
             }
         }
 
-        return when (val r = SmartInput.parse(heard, today, java.time.LocalTime.now(), context)) {
+        // "can you remind me to …" / "please add …" is a request to do it, not a question.
+        val said = COMMAND_PREFIX.replace(heard, "").trim().ifEmpty { heard }
+        val now = java.time.LocalTime.now()
+
+        // Help about Daysum, small talk, things outside Daysum, nonsense — answered, never saved as tasks.
+        Knowledge.understand(said, SmartInput.parse(said, today, now, context), today, now)?.let { k ->
+            return knowledgeReply(heard, k, today)
+        }
+
+        // One sentence can hold several things: "tomorrow at 2 pm and 4 pm", "coffee 15 and taxi 30".
+        val parts = SmartSplit.parseAll(said, today, now, context)
+        if (parts.size > 1) return combine(heard, parts.map { one(it, heard, source, defaultTaskDay, today, context, ::money, ::say) })
+        return one(parts.first(), heard, source, defaultTaskDay, today, context, ::money, ::say)
+    }
+
+    private suspend fun knowledgeReply(heard: String, k: Knowledge.Result, today: LocalDate): AssistantReply {
+        if (k is Knowledge.Result.FindTask) {
+            val words = k.query.lowercase().split(' ').filter { it.length >= 3 && it !in FIND_SKIP }
+            val open = repository.allTasks().first().filter { !it.done }
+            val hits = open.map { t -> t to words.count { w -> t.text.lowercase().contains(w.removeSuffix("s")) } }
+                .filter { it.second > 0 }
+                .sortedWith(compareByDescending<Pair<TaskEntity, Int>> { it.second }.thenBy { it.first.epochDay ?: Long.MAX_VALUE })
+                .map { it.first }
+                .take(3)
+            fun whenOf(t: TaskEntity): String = listOfNotNull(
+                t.epochDay?.let { Dates.relativeDayLabel(LocalDate.ofEpochDay(it), today) },
+                t.remindAt?.let {
+                    java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+                        .format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+                }?.let { "at $it" },
+            ).joinToString(" ").ifEmpty { "with no date" }
+            val reply = when {
+                hits.isEmpty() -> "I couldn't find a task about \u201c${k.query}\u201d. Want to add it? Say it with a day, like \u201c${k.query} tomorrow 10am\u201d."
+                hits.size == 1 -> "\u201c${hits[0].text}\u201d is ${whenOf(hits[0])}."
+                else -> "I found these:\n" + hits.joinToString("\n") { "• ${it.text} — ${whenOf(it)}" }
+            }
+            return AssistantReply(heard, reply, AssistantReply.Kind.ANSWER, taskId = hits.singleOrNull()?.id)
+        }
+        val kind = if (k is Knowledge.Result.Gibberish) AssistantReply.Kind.NOT_UNDERSTOOD else AssistantReply.Kind.ANSWER
+        return AssistantReply(heard, k.answer, kind, spoken = k.spoken)
+    }
+
+    /** Several things added from one sentence, shown and spoken as one reply with one Undo. */
+    private fun combine(heard: String, replies: List<AssistantReply>): AssistantReply {
+        val tasks = replies.all { it.kind == AssistantReply.Kind.TASK }
+        val money = replies.none { it.kind == AssistantReply.Kind.TASK }
+        val things = when {
+            tasks -> "tasks"
+            money -> "entries"
+            else -> "items"
+        }
+        val undos = replies.mapNotNull { it.undo }
+        return AssistantReply(
+            heard = heard,
+            reply = "Added ${replies.size} $things:\n" + replies.joinToString("\n") { "• " + it.reply.removePrefix("Added ") },
+            kind = replies.firstOrNull { it.kind != AssistantReply.Kind.TASK }?.kind ?: AssistantReply.Kind.TASK,
+            undo = if (undos.isEmpty()) null else ({ undos.forEach { u -> u() } }),
+            spoken = "Done. I've added ${replies.size} $things. " + replies.joinToString(" ") { r ->
+                r.spoken.removePrefix("Okay, I've added ").removePrefix("Got it. ").removePrefix("Nice. ")
+                    .replaceFirstChar { it.uppercase() }
+            },
+        )
+    }
+
+    private suspend fun one(
+        r: SmartResult,
+        heard: String,
+        source: String,
+        defaultTaskDay: LocalDate?,
+        today: LocalDate,
+        context: Question?,
+        money: (Long) -> String,
+        say: (Long) -> String,
+    ): AssistantReply {
+        return when (r) {
             SmartResult.Empty -> AssistantReply(
                 heard,
                 "Sorry, I didn't catch that. Try \"coffee 15\" or \"call mom tomorrow 6pm\".",
@@ -175,9 +252,9 @@ class Assistant(
 
             is SmartResult.Ask -> AssistantReply(
                 heard,
-                answer(r.question, today, ::money),
+                answer(r.question, today, money),
                 AssistantReply.Kind.ANSWER,
-                spoken = answer(r.question, today, ::say),
+                spoken = answer(r.question, today, say),
                 question = r.question,
             )
         }
@@ -299,5 +376,13 @@ class Assistant(
     private companion object {
         const val MAX_TASK = 200
         const val MAX_NOTE = 120
+
+        /** "can you remind me to …", "please add …", "could you log …" → just do it. */
+        val COMMAND_PREFIX = Regex(
+            "^(hey daysum,?\\s+|daysum,?\\s+)?((can|could|would|will) you (please |pls )?|please |pls |plz |kindly )" +
+                "(?=(remind|add|create|set|make|log|note|save|schedule|record|put|track|plan|mark|book)\\b)",
+            RegexOption.IGNORE_CASE,
+        )
+        val FIND_SKIP = setOf("the", "and", "for", "with", "appointment", "today", "tomorrow", "this", "week")
     }
 }
