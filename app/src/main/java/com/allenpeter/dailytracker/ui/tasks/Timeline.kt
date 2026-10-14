@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -77,7 +78,11 @@ fun LazyListScope.timelineItems(
     val zone = ZoneId.systemDefault()
     val timed = ArrayList<Slot>()
     val anytime = ArrayList<TaskEntity>()
+    // Tasks from earlier days that are still open: shown first, under "Overdue", not as "Anytime today".
+    val overdue = tasks.filter { !it.done && it.epochDay != null && it.epochDay < today.toEpochDay() }
+        .sortedBy { it.epochDay }
     for (t in tasks) {
+        if (t in overdue) continue
         val at = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
         if (at != null && at.toLocalDate() == today) timed += Slot.TaskSlot(t, at.toLocalTime()) else anytime += t
     }
@@ -90,6 +95,39 @@ fun LazyListScope.timelineItems(
     val fmt = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
     val next = timed.firstOrNull { it.at > now }
 
+    if (overdue.isNotEmpty()) {
+        item(key = "tl-overdue") {
+            Row(Modifier.padding(start = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Tracker.colors.expense, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Overdue · from earlier days",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Tracker.colors.expense,
+                )
+            }
+        }
+        overdue.forEach { t ->
+            item(key = "tl-o${t.id}") {
+                TaskRow(
+                    task = t,
+                    today = today,
+                    onToggle = { onToggle(t) },
+                    onEdit = { onEdit(t) },
+                    onDelete = { onDelete(t) },
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        }
+        item(key = "tl-today-label") {
+            Text(
+                "Today",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 10.dp),
+            )
+        }
+    }
     allDay.forEach { e ->
         item(key = "tl-allday-${e.id}-${e.start}") { PhoneEventRow(e, Modifier.animateItem()) }
     }
@@ -235,11 +273,19 @@ private fun TimelineRow(
             contentAlignment = Alignment.Center,
         ) {
             when {
-                done || past -> Box(
-                    Modifier.size(18.dp).clip(CircleShape).background(if (done) Tracker.colors.income else node),
+                // Ticked off: a green tick.
+                done -> Box(
+                    Modifier.size(18.dp).clip(CircleShape).background(Tracker.colors.income),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Rounded.Check, contentDescription = "Done", tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+                // Its time has passed but it isn't done yet: an arrow — still to do.
+                past -> Box(
+                    Modifier.size(20.dp).clip(CircleShape).background(node),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Still to do", tint = Color.White, modifier = Modifier.size(13.dp))
                 }
                 upNext != null -> {
                     val pulse = rememberInfiniteTransition(label = "next")

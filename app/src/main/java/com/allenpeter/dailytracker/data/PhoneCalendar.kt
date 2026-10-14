@@ -34,6 +34,12 @@ object PhoneCalendar {
 
     private const val PREFS = "phone_calendar"
 
+    /** The Calendar tab's "Google Calendar" switch: show the phone's events, or Daysum only. */
+    fun showing(context: Context): Boolean = context.getSharedPreferences(PREFS, 0).getBoolean("show", true)
+    fun setShowing(context: Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, 0).edit().putBoolean("show", on).apply()
+    }
+
     /** The user said "No thanks" to the calendar card. */
     fun dismissed(context: Context): Boolean = context.getSharedPreferences(PREFS, 0).getBoolean("dismissed", false)
     fun dismiss(context: Context) {

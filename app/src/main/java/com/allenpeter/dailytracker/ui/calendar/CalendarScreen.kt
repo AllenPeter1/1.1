@@ -62,6 +62,8 @@ import com.allenpeter.dailytracker.ui.tasks.TaskRow
 import com.allenpeter.dailytracker.ui.tasks.TaskSheet
 import com.allenpeter.dailytracker.ui.theme.NumberStyles
 import com.allenpeter.dailytracker.ui.theme.Tracker
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CalendarMonth
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -80,11 +82,14 @@ fun CalendarScreen(
 
     LaunchedEffect(state.selected) { onSelectedDay(state.selected) }
     val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
-    val events by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.selected, calendar)
-    // Days with calendar events get a dot on the month grid too.
     val calContext = androidx.compose.ui.platform.LocalContext.current
-    val eventDays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), state.month, calendar.allowed, calendar.version) {
-        value = if (!calendar.allowed) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    // "Google Calendar" switch: on = Daysum + phone calendar, off = Daysum only.
+    var showCal by remember { mutableStateOf(com.allenpeter.dailytracker.data.PhoneCalendar.showing(calContext)) }
+    val allEvents by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.selected, calendar)
+    val events = if (showCal) allEvents else emptyList()
+    // Days with calendar events get a dot on the month grid too.
+    val eventDays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), state.month, calendar.allowed, calendar.version, showCal) {
+        value = if (!calendar.allowed || !showCal) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             com.allenpeter.dailytracker.data.PhoneCalendar.eventDays(calContext, state.month.atDay(1), state.month.atEndOfMonth())
         }
     }
@@ -135,11 +140,44 @@ fun CalendarScreen(
                 }
             }
         }
+        if (calendar.allowed) {
+            item(key = "calSwitch") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.FilterChip(
+                        selected = true,
+                        onClick = {},
+                        label = { Text("Daysum") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.EventNote, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    )
+                    androidx.compose.material3.FilterChip(
+                        selected = showCal,
+                        onClick = {
+                            showCal = !showCal
+                            com.allenpeter.dailytracker.data.PhoneCalendar.setShowing(calContext, showCal)
+                        },
+                        label = { Text(if (showCal) "Google Calendar: On" else "Google Calendar: Off") },
+                        leadingIcon = {
+                            Icon(
+                                if (showCal) Icons.Rounded.CheckCircle else Icons.Rounded.CalendarMonth,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                    )
+                }
+            }
+        }
         if (!calendar.allowed && !calendar.dismissed) {
             item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
         }
+        if (events.isNotEmpty()) {
+            item(key = "calLabel") { DaySectionLabel("From your Google Calendar") }
+        }
         items(events, key = { "e${it.id}-${it.start}" }) { e ->
             com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
+        }
+        if (events.isNotEmpty() && (state.dayTasks.isNotEmpty() || state.dayTx.isNotEmpty())) {
+            item(key = "daysumLabel") { DaySectionLabel("In Daysum") }
         }
         if (state.dayTasks.isEmpty() && state.dayTx.isEmpty() && events.isEmpty()) {
             item(key = "empty") {
@@ -304,4 +342,14 @@ private fun MonthGrid(
             }
         }
     }
+}
+
+@Composable
+private fun DaySectionLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+    )
 }

@@ -66,7 +66,7 @@ fun GoalsCard(
     var creating by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addingId by rememberSaveable { mutableStateOf<Long?>(null) }
-    val celebrate = com.allenpeter.dailytracker.ui.LocalCelebrate.current
+    var party by androidx.compose.runtime.remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
     val c = Tracker.colors
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -158,10 +158,26 @@ fun GoalsCard(
             onChange = { delta ->
                 val updated = g.copy(savedCents = (g.savedCents + delta).coerceAtLeast(0))
                 onSave(updated)
-                if (updated.done && !g.done) celebrate(com.allenpeter.dailytracker.ui.Celebration.Saved("Goal reached!"))
                 addingId = null
+                // Money in the piggy bank: a short coin-drop animation, and a big one when the goal is reached.
+                if (delta > 0) {
+                    party = if (updated.done && !g.done) {
+                        Triple("Goal reached! 🎉", "You saved ${Money.format(updated.savedCents, currency)} for ${updated.name}. Great saving!", true)
+                    } else {
+                        Triple(
+                            "+${Money.format(delta, currency)} saved",
+                            "${updated.name} · ${(updated.fraction * 100).toInt()}% there" +
+                                if (!updated.done) " · ${Money.format(updated.leftCents, currency)} to go" else "",
+                            false,
+                        )
+                    }
+                }
             },
         )
+    }
+
+    party?.let { (title, subtitle, reached) ->
+        SavingsCelebration(title = title, subtitle = subtitle, reached = reached, onDone = { party = null })
     }
 }
 
