@@ -253,7 +253,13 @@ fun SettingsScreen() {
         // ---- Smart features (always on; only SMS needs a one-time permission) ----
         GroupTitle("Smart features")
         SettingsCard(padded = false) {
-            if (s.smsAuto && smsReceivable) {
+            if (!com.allenpeter.dailytracker.data.Features.AUTO_SMS) {
+                SettingRow(
+                    Icons.Rounded.Sms,
+                    "Add bank SMS in one tap",
+                    "Copy the SMS → + → Paste bank SMS, or Share → Add to Daysum",
+                ) { dialog = SettingsDialog.SMS_INFO }
+            } else if (s.smsAuto && smsReceivable) {
                 SettingRow(
                     Icons.Rounded.Sms,
                     "Bank payments are logged automatically",
@@ -553,7 +559,20 @@ fun SettingsScreen() {
                 vm.eraseAll()
             },
         )
-        SettingsDialog.SMS_INFO -> AlertDialog(
+        SettingsDialog.SMS_INFO -> if (!com.allenpeter.dailytracker.data.Features.AUTO_SMS) AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Add a bank SMS") },
+            text = {
+                Text(
+                    "Two quick ways, no permissions needed:\n\n" +
+                        "• In your Messages app, long-press the bank, card or UPI SMS → Share → Add to Daysum.\n" +
+                        "• Or copy the SMS, then in Daysum tap + → Paste bank SMS.\n\n" +
+                        "Daysum reads the amount, shop and date and adds the entry. You can edit it any time. " +
+                        "Daysum never reads your other messages.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Got it") } },
+        ) else AlertDialog(
             onDismissRequest = { dialog = SettingsDialog.NONE },
             title = { Text("Add bank SMS automatically?") },
             text = {

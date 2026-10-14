@@ -30,12 +30,12 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 | Financial features | It's a personal to-do list and income/expense log; it offers **no** loans, banking, payments, trading or crypto. Pick the option that matches that description in the form |
 | Health | No |
 | **Data safety** | See below |
-| **SMS permissions** | See "SMS declaration" below — required because of the optional bank-SMS feature |
+| **SMS permissions** | **None in this release** — the app doesn't request READ_SMS / RECEIVE_SMS, so no SMS declaration is needed |
 
 ### Data safety form
 - Does your app collect or share any of the required user data types? → **No**
   (Data processed only on the device and never sent off it is not "collected" under Play's definition.
-  This includes bank SMS, which are read and stored only on the phone.)
+  This includes bank SMS the user shares or pastes in, which are read and stored only on the phone.)
 - Is all user data encrypted in transit? → Not applicable (no data leaves the device)
 - Do you provide a way for users to request that their data be deleted? → Yes: Settings → Erase all data, or uninstall
 - Result shown on your listing: **"No data collected · No data shared"**.
@@ -43,20 +43,24 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
   are also **not "collected"**. Problem reports are only sent if the user taps "Send report" and picks an app themselves.
 - Before publishing, set your support email in `data/CrashLog.kt` (`SUPPORT_EMAIL`) so "Send report" goes straight to you.
 
-### SMS declaration (Permissions declaration form)
-Daysum declares `READ_SMS` and `RECEIVE_SMS` for the optional "Add bank SMS automatically" feature.
+### SMS declaration (only for a LATER release with automatic SMS)
+The first release ships **without** SMS permissions (`Features.AUTO_SMS = false`); bank SMS are added with
+"Paste bank SMS" in the + menu or Share → Add to Daysum. To add automatic logging in an update: set
+`Features.AUTO_SMS = true` in `data/Features.kt`, put back in `AndroidManifest.xml` the two permissions
+`<uses-permission android:name="android.permission.RECEIVE_SMS" />` and
+`<uses-permission android:name="android.permission.READ_SMS" />` and the receiver
+`<receiver android:name=".data.SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS"><intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED" /></intent-filter></receiver>`,
+then submit this declaration. Daysum would declare `READ_SMS` and `RECEIVE_SMS` for the optional "Add bank SMS automatically" feature.
 Google allows this only under the **"SMS-based money management"** exception, after review.
-- Core functionality: *"Daysum is a personal budget and expense tracker. With the user's opt-in it reads bank, card and UPI transaction SMS on the device to log expenses and income automatically. There is no other way to get this information without the user typing every payment by hand."*
+- Core functionality: *"Daysum is a personal day planner and expense tracker. With the user's opt-in it reads bank, card and UPI transaction SMS on the device to log expenses and income automatically. There is no other way to get this information without the user typing every payment by hand."*
 - Explain that the feature is **off by default**, explained in a dialog before the permission is asked, processed entirely on the device, and that OTPs, promotions and personal messages are ignored and never stored.
 - Provide a short screen recording: Settings → Smart features → Add bank SMS automatically → dialog → permission → a test bank SMS becoming an entry.
 
-**If the SMS declaration is rejected or you want the fastest approval:** delete the two `READ_SMS` / `RECEIVE_SMS`
-lines (and the `SmsReceiver` block) from `AndroidManifest.xml` and rebuild. Everything else keeps working —
-"Paste SMS" in the + menu and "Share → Add to Daysum" from the Messages app need no permission at all.
+If that declaration is rejected, simply switch back to the release setup above — everything else keeps working.
 
 ## 5. Store listing
 **Short description (≤80 chars):**
-> Tasks, expenses & budget in one place. Speak it, or let bank SMS log it. Private.
+> Your day and your money in one private app. Tasks, calendar, expenses — by voice.
 
 **Full description (≤4000 chars):**
 > Daysum adds up your day: what you need to do, and where your money went. Type it, say it, or let your bank SMS log it — no account, no ads, nothing leaves your phone.
@@ -75,17 +79,19 @@ lines (and the `SmsReceiver` block) from `AndroidManifest.xml` and rebuild. Ever
 > • Repeats (daily, weekdays, weekly, monthly, yearly), checklists, notes and lists like Work or Home
 > • Today, Upcoming by day, and Done — with Undo if you tick by mistake
 >
-> 💰 DAYBOOK & BUDGET
+> 💰 DAYBOOK & SAVINGS GOALS
 > • 12 categories, cash / card / bank / UPI, recurring rent, bills and salary
-> • Monthly budget with a daily allowance and alerts at 80% and 100%
+> • Share or paste a bank SMS and it becomes an entry — no SMS permission needed
+> • Savings goals with a piggy bank that fills up
 > • Pie chart of money in vs out, and a 6-month trend
 >
-> 🔥 STAY ON TRACK
-> • Daily streak, an evening check-in and a Sunday summary of your week
+> 🎙️ ASSISTANT THAT WORKS OFFLINE
+> • "Call mom tomorrow 6pm", "coffee 15", "what meetings do I have tomorrow?" — typed or spoken
+> • Reminders bell with a Dynamic Island-style alert for overdue tasks
 >
 > 🏠 WIDGET, CALENDAR & SHORTCUTS
 > • Home-screen widget: tick tasks, see today's spending, add in one tap
-> • Month calendar with tasks and money together
+> • Month calendar with tasks, money and your Google Calendar events together
 >
 > 🔒 PRIVATE BY DESIGN
 > • No sign-up, no internet permission, no ads, no tracking · optional fingerprint lock
@@ -110,8 +116,8 @@ jenny_dioco and L2-ARCTIC datasets. The credit is shown in Settings → About.
 - [ ] App icon: `store/icon-512.png`
 - [ ] Feature graphic: `store/feature-graphic-1024x500.png`
 - [ ] Phone screenshots (2–8, at least 1080 px on the short side): take them from an emulator (Pixel 8) with some
-      sample expenses, in this order: Home → Task with reminder → Daybook (with budget) → Calendar → Add entry → Widget. Dark-mode shots make a nice extra.
-- Category: **Finance** · Tags: budget, expense tracker, money manager, to-do list
+      sample expenses, in this order: Home → Task with reminder → Daybook (with savings goal) → Assistant → Calendar → Add entry → Widget. Dark-mode shots make a nice extra.
+- Category: **Finance** · Tags: expense tracker, money manager, to-do list, planner
 - Contact email: your support address
 
 ## 6. Closed test (days ~2–16)

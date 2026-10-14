@@ -251,7 +251,7 @@ fun AppRoot(
         val text = runCatching { cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString() }
             .getOrNull()?.trim()
         if (text.isNullOrEmpty()) {
-            messenger.show("Copy a bank SMS first, then tap Paste SMS")
+            messenger.show("Copy a bank SMS first, then tap Paste bank SMS")
         } else {
             assistantVm.handle(text.take(1000), SmsCapture.SOURCE_SMS, LocalDate.now(), showSheet = true) { r -> afterAdd(r, viaSheet = true) }
         }
@@ -383,6 +383,10 @@ fun AppRoot(
                 onTask = {
                     showChooser = false
                     newTaskDay = targetDay().toEpochDay()
+                },
+                onPasteSms = {
+                    showChooser = false
+                    pasteSms()
                 },
                 onMoney = { type ->
                     showChooser = false
@@ -613,6 +617,7 @@ private fun AddChooser(
     onDismiss: () -> Unit,
     onTask: () -> Unit,
     onMoney: (TxType) -> Unit,
+    onPasteSms: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val c = Tracker.colors
@@ -656,6 +661,15 @@ private fun AddChooser(
                     compact = true,
                 )
             }
+            // Copied a bank / card / UPI SMS? One tap turns it into an entry — no SMS permission needed.
+            ChoiceCard(
+                icon = Icons.Rounded.ContentPaste,
+                title = "Paste bank SMS",
+                subtitle = "Copy a bank, card or UPI message, then tap here",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                soft = MaterialTheme.colorScheme.surfaceVariant,
+                onClick = onPasteSms,
+            )
         }
     }
 }
