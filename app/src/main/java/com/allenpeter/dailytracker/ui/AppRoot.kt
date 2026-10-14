@@ -472,6 +472,12 @@ fun AppRoot(
                     editTask = null
                     messenger.show("Task updated")
                 },
+                onDelete = {
+                    editTask = null
+                    assistantVm.deleteTask(task)
+                    haptic.heavy()
+                    messenger.show("Task deleted", "Undo") { assistantVm.restoreTask(task) }
+                },
             )
         }
 

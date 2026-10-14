@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.QuestionMark
 import androidx.compose.material.icons.rounded.TaskAlt
@@ -157,7 +158,7 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
         val action = r.undo ?: return
         viewModelScope.launch { action() }
         _chat.value = _chat.value.map {
-            if (it === r) it.copy(reply = r.reply + " — undone", spoken = "Undone.", undo = null, entryId = null, taskId = null) else it
+            if (it === r) it.copy(reply = r.reply + " — deleted", spoken = "Deleted.", undo = null, entryId = null, taskId = null) else it
         }
     }
 
@@ -199,6 +200,14 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
 
     fun loadTask(id: Long, onLoaded: (TaskEntity) -> Unit) {
         viewModelScope.launch { c.repository.getTask(id)?.let(onLoaded) }
+    }
+
+    fun deleteTask(task: TaskEntity) {
+        viewModelScope.launch { c.repository.deleteTask(task) }
+    }
+
+    fun restoreTask(task: TaskEntity) {
+        viewModelScope.launch { c.repository.restoreTasks(listOf(task)) }
     }
 
     fun saveTask(task: TaskEntity) {
@@ -318,7 +327,8 @@ fun AssistantSheet(
                 itemsIndexed(chat) { i, turn ->
                     Turn(
                         turn = turn,
-                        showActions = i == chat.lastIndex,
+                        // Every added task or entry keeps its Delete / Edit buttons, not just the last one.
+                        showActions = true,
                         onUndo = { onUndo(turn) },
                         onEdit = { onEdit(turn) },
                     )
@@ -414,10 +424,14 @@ private fun Turn(turn: AssistantReply, showActions: Boolean, onUndo: () -> Unit,
         if (showActions && (turn.undo != null || turn.entryId != null || turn.taskId != null)) {
             Row(Modifier.padding(start = 38.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (turn.undo != null) {
-                    OutlinedButton(onClick = onUndo, shape = RoundedCornerShape(14.dp)) {
-                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                    OutlinedButton(
+                        onClick = onUndo,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Undo")
+                        Text("Delete")
                     }
                 }
                 if (turn.entryId != null || turn.taskId != null) {

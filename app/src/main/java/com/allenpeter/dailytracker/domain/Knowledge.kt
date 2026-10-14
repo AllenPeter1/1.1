@@ -473,6 +473,8 @@ object Knowledge {
             Regex("^(ok|okay|k|kk|yes|yeah|yep|yup|no|nope|fine|alright|sure|hmm+|hm+|oh|ah|test|testing|hello test)$").matches(t) ->
                 r("ack", "Okay! Tell me a task, an expense, or a question whenever you're ready.")
             Regex("^(sorry|my bad|oops|sorry daysum)$").matches(t) -> r("sorry", "No problem at all!")
+            Regex("^i am (coming|here|back|fine|good|ok|okay|tired|bored|busy|home|done|ready|on my way|free|awake|going)( now)?$").matches(t) ->
+                r("status", "Got it! If you want me to remember something, say it with a time — like \u201cleave for office 8:30am\u201d.")
             Regex("^(add|create|new|make|log|set)( a| an| new)? (task|reminder|todo|to do|expense|income|entry)$").matches(t) ->
                 r("incomplete", "Sure — what is it? Say it in one go, like \"call bank tomorrow 10am\" or \"lunch 32\".")
             Regex("^(tell me a joke|tell (me )?something funny|joke|make me laugh|say something funny)$").matches(t) ->
