@@ -71,7 +71,8 @@ object Notifications {
             .setAutoCancel(true)
             .setContentIntent(openApp(context, id))
             .addAction(0, "Mark done", action(context, ReminderReceiver.ACTION_DONE, task.id))
-            .addAction(0, "Snooze 15 min", action(context, ReminderReceiver.ACTION_SNOOZE, task.id))
+            .addAction(0, "15 min", action(context, ReminderReceiver.ACTION_SNOOZE, task.id))
+            .addAction(0, "1 hour", action(context, ReminderReceiver.ACTION_SNOOZE_HOUR, task.id))
         try {
             NotificationManagerCompat.from(context).notify(id, builder.build())
         } catch (e: SecurityException) {
@@ -214,7 +215,11 @@ object Notifications {
     private fun action(context: Context, action: String, taskId: Long): PendingIntent = PendingIntent.getBroadcast(
         context,
         // Distinct request code per (task, action) so the two buttons don't overwrite each other.
-        taskId.toInt() * 4 + if (action == ReminderReceiver.ACTION_DONE) 1 else 2,
+        taskId.toInt() * 4 + when (action) {
+            ReminderReceiver.ACTION_DONE -> 1
+            ReminderReceiver.ACTION_SNOOZE_HOUR -> 3
+            else -> 2
+        },
         Intent(context, ReminderReceiver::class.java).setAction(action).putExtra(ReminderReceiver.EXTRA_TASK_ID, taskId),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )

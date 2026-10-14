@@ -210,30 +210,6 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
     }
 }
 
-/** Opens the phone's speech-to-text screen; [onText] gets what was said. */
-@Composable
-fun rememberSpeechInput(onText: (String) -> Unit, onProblem: (String) -> Unit): () -> Unit {
-    val latestText by rememberUpdatedState(onText)
-    val latestProblem by rememberUpdatedState(onProblem)
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-        if (result.resultCode == Activity.RESULT_OK && !text.isNullOrBlank()) latestText(text)
-    }
-    return remember(launcher) {
-        {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a task, an expense, or ask a question")
-                .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            try {
-                launcher.launch(intent)
-            } catch (e: ActivityNotFoundException) {
-                latestProblem("Voice input isn't available on this phone. Turn on Google voice typing and try again.")
-            }
-        }
-    }
-}
-
 private val EXAMPLES = listOf(
     "Weekly report",
     "coffee 15",

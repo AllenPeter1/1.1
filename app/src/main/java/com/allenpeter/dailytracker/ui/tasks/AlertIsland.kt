@@ -177,6 +177,21 @@ fun AlertIsland(
     onOpen: (TaskEntity) -> Unit,
 ) {
     val haptic = rememberHaptics()
+    // Like the phone's own island (e.g. the charging pill): while it's showing, the status bar
+    // icons step aside so the island owns the top of the screen; they come back when it closes.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val showing = mode != IslandMode.HIDDEN
+    androidx.compose.runtime.DisposableEffect(showing) {
+        val window = view.context.findActivity()?.window
+        val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        if (showing && bars != null) {
+            bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+        }
+        onDispose {
+            if (showing) bars?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         // Tap anywhere outside to close the open island.
         if (mode == IslandMode.OPEN) {
@@ -239,14 +254,16 @@ private fun Pill(alerts: List<TaskAlert>, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
     Row(
         Modifier
-            .padding(top = 4.dp)
-            .height(34.dp)
+            .padding(top = 6.dp)
+            .height(36.dp)
+            .widthIn(min = 190.dp)
             .shadow(14.dp, shape, ambientColor = accent, spotColor = accent)
             .clip(shape)
             .background(IslandBlack)
             .clickable(onClickLabel = "Show overdue tasks and reminders", onClick = onClick)
             .padding(start = 6.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
     ) {
         Box(
             Modifier.size(24.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
@@ -299,8 +316,7 @@ private fun Expanded(
 
     Column(
         Modifier
-            .statusBarsPadding()
-            .padding(top = 6.dp, start = 12.dp, end = 12.dp)
+            .padding(top = 6.dp, start = 10.dp, end = 10.dp)
             .fillMaxWidth()
             .shadow(28.dp, shape, ambientColor = tone, spotColor = tone)
             .clip(shape)
@@ -429,4 +445,11 @@ private fun AlertRow(a: TaskAlert, today: LocalDate, is24: Boolean, onToggle: (T
             Icon(if (a.overdue) Icons.Rounded.ErrorOutline else Icons.Rounded.Alarm, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
         }
     }
+}
+
+/** The Activity behind a Compose view's context. */
+private tailrec fun android.content.Context.findActivity(): android.app.Activity? = when (this) {
+    is android.app.Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

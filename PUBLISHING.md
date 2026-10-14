@@ -39,6 +39,9 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 - Is all user data encrypted in transit? → Not applicable (no data leaves the device)
 - Do you provide a way for users to request that their data be deleted? → Yes: Settings → Erase all data, or uninstall
 - Result shown on your listing: **"No data collected · No data shared"**.
+- Microphone (voice input) and Calendar (read-only meetings) are used on the device only and never stored or sent, so they
+  are also **not "collected"**. Problem reports are only sent if the user taps "Send report" and picks an app themselves.
+- Before publishing, set your support email in `data/CrashLog.kt` (`SUPPORT_EMAIL`) so "Send report" goes straight to you.
 
 ### SMS declaration (Permissions declaration form)
 Daysum declares `READ_SMS` and `RECEIVE_SMS` for the optional "Add bank SMS automatically" feature.
@@ -94,11 +97,9 @@ lines (and the `SmsReceiver` block) from `AndroidManifest.xml` and rebuild. Ever
 The voice libraries are 16 KB page-aligned, as Google Play requires for Android 15+.
 
 **Open-source notices:** the built-in voice uses sherpa-onnx (Apache 2.0) and Piper voices trained on the
-jenny_dioco and L2-ARCTIC datasets. The credits are shown in Settings → Voice & speed.
+jenny_dioco and L2-ARCTIC datasets. The credit is shown in Settings → About.
 - **Jenny (Dioco):** commercial use allowed; the voice must be credited as "Jenny (Dioco)" (done in the app).
-- **Indian voices (L2-ARCTIC):** the dataset is **CC BY-NC 4.0 — non-commercial only**. Fine while Daysum is free with no ads.
-  **If you ever add a paid Pro or ads, remove the `indian` pack from `scripts/fetch-voice.sh`** (and the four Indian entries in
-  `BuiltInVoice.OPTIONS`), or replace it with a commercially licensed Indian English voice.
+- **Indian voices (L2-ARCTIC):** removed in 2.0 because their licence (CC BY-NC 4.0) does not allow commercial use.
 
 **Permissions declaration (Play Console → App content):**
 - *SMS* — see "SMS declaration" above.

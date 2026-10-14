@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.isSpecified
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,6 +93,7 @@ import java.time.LocalTime
 /** Bottom padding so the last item clears the floating navigation bar. */
 val NavClearance = 168.dp
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TasksScreen(
     focusAddField: Boolean,
@@ -164,12 +167,21 @@ fun TasksScreen(
         }
     }
 
+    // Today as a list or as a timeline (with the phone's calendar meetings).
+    var timeline by rememberSaveable { mutableStateOf(false) }
+    val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
+    val todayEvents by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.today, calendar)
+    val showTimeline = timeline && state.tab == TaskTab.TODAY
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val is24 = remember { android.text.format.DateFormat.is24HourFormat(ctx) }
+
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.statusBars),
+            // Ignoring visibility: the content stays put while the island briefly hides the status bar.
+            .windowInsetsPadding(WindowInsets.statusBarsIgnoringVisibility),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = NavClearance),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -206,6 +218,17 @@ fun TasksScreen(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        if (state.tab == TaskTab.TODAY) {
+            item(key = "viewMode") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ListChip("List", !timeline) { timeline = false }
+                    ListChip("Timeline", timeline) { timeline = true }
+                }
+            }
+        }
+        if (showTimeline && !calendar.allowed && !calendar.dismissed) {
+            item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
+        }
         if (state.lists.isNotEmpty()) {
             item(key = "lists") {
                 Row(
@@ -217,7 +240,18 @@ fun TasksScreen(
                 }
             }
         }
-        if (!state.loading && state.tasks.isEmpty()) {
+        if (showTimeline && (state.tasks.isNotEmpty() || todayEvents.isNotEmpty())) {
+            timelineItems(
+                tasks = state.tasks,
+                events = todayEvents,
+                today = state.today,
+                now = LocalTime.now(),
+                is24 = is24,
+                onToggle = { toggle(it) },
+                onEdit = { editing = it },
+                onDelete = { deleteWithUndo(it) },
+            )
+        } else if (!state.loading && state.tasks.isEmpty()) {
             item(key = "empty") {
                 when (state.tab) {
                     TaskTab.TODAY -> EmptyState(
@@ -311,29 +345,59 @@ fun TasksScreen(
 @Composable
 private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, onBell: () -> Unit) {
     val hour = LocalTime.now().hour // read on every redraw, so it follows the clock
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        SkyIcon(hour = hour, size = 48.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                Dates.headerDate(state.today),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            OneLineText(
-                Dates.greeting(hour),
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.semantics { heading() },
-            )
+    val locale = java.util.Locale.getDefault()
+    val weekday = state.today.format(java.time.format.DateTimeFormatter.ofPattern("EEEE", locale))
+    val dayMonth = state.today.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", locale))
+    // A gentle welcome the first time Home appears after opening the app.
+    val enter = remember { androidx.compose.animation.core.Animatable(if (greetedThisLaunch) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!greetedThisLaunch) {
+            greetedThisLaunch = true
+            enter.animateTo(1f, androidx.compose.animation.core.tween(650, easing = androidx.compose.animation.core.FastOutSlowInEasing))
         }
-        Spacer(Modifier.width(8.dp))
-        BellButton(count = state.alerts.size, overdue = state.alerts.any { it.overdue }, ringKey = ringKey, onClick = onBell)
-        Spacer(Modifier.width(8.dp))
-        HeaderIconButton(Icons.Rounded.Search, "Search tasks and entries", onSearch)
+    }
+    val e = enter.value
+    Column(
+        Modifier.graphicsLayer {
+            alpha = e
+            translationY = (1f - e) * 24.dp.toPx()
+        },
+    ) {
+        // Top row: the date, set out like a calendar page, with the bell and search.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SkyIcon(hour = hour, size = 48.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "$weekday, $dayMonth" }) {
+                Text(
+                    weekday,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                )
+                Text(
+                    dayMonth,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            BellButton(count = state.alerts.size, overdue = state.alerts.any { it.overdue }, ringKey = ringKey, onClick = onBell)
+            Spacer(Modifier.width(8.dp))
+            HeaderIconButton(Icons.Rounded.Search, "Search tasks and entries", onSearch)
+        }
+        Spacer(Modifier.height(14.dp))
+        // The greeting gets the full width, so it always fits on one line.
+        OneLineText(
+            Dates.greeting(hour),
+            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+            modifier = Modifier.semantics { heading() },
+        )
     }
 }
+
+/** The welcome animation plays once per app start, not every time Home scrolls back into view. */
+private var greetedThisLaunch = false
 
 /** The accent card: today's task progress, today's spending and the budget. */
 @Composable

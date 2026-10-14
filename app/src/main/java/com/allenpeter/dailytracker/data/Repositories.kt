@@ -73,6 +73,13 @@ data class AppSettings(
     /** Notify at 80% and 100% of the monthly budget. */
     val budgetAlerts: Boolean = true,
     val streak: Streak = Streak.NONE,
+    /** Monthly limits per expense category (category name → cents). */
+    val categoryBudgets: Map<String, Long> = emptyMap(),
+    val goals: List<com.allenpeter.dailytracker.domain.Goal> = emptyList(),
+    /** Categories learned from the user's corrections (word → category). */
+    val learnedCategories: Map<String, String> = emptyMap(),
+    /** When set, backups are encrypted with this password. Kept only on this phone. */
+    val backupPassword: String? = null,
 ) {
     val checkInTime: LocalTime get() = LocalTime.of(checkInMinutes / 60, checkInMinutes % 60)
 }
@@ -107,6 +114,10 @@ class SettingsRepository(private val context: Context) {
         val streakBest = intPreferencesKey("streak_best")
         val streakLast = longPreferencesKey("streak_last_day")
         val budgetAlertSent = stringPreferencesKey("budget_alert_sent")
+        val categoryBudgets = stringPreferencesKey("category_budgets")
+        val goals = stringPreferencesKey("goals")
+        val learned = stringPreferencesKey("learned_categories")
+        val backupPassword = stringPreferencesKey("backup_password")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -138,6 +149,10 @@ class SettingsRepository(private val context: Context) {
                 weeklySummary = true,
                 budgetAlerts = true,
                 streak = Streak(p[Keys.streakCurrent] ?: 0, p[Keys.streakBest] ?: 0, p[Keys.streakLast] ?: Streak.NONE.lastDay),
+                categoryBudgets = com.allenpeter.dailytracker.domain.CategoryBudgets.decode(p[Keys.categoryBudgets]),
+                goals = com.allenpeter.dailytracker.domain.Goals.decode(p[Keys.goals]),
+                learnedCategories = com.allenpeter.dailytracker.domain.LearnedCategories.decode(p[Keys.learned]),
+                backupPassword = p[Keys.backupPassword]?.ifBlank { null },
             )
         }
 
@@ -184,13 +199,44 @@ class SettingsRepository(private val context: Context) {
     }
 
     /** Returns true the first time [key] (e.g. "2026-10:80") is seen, so each alert fires once. */
+    suspend fun setBackupPassword(password: String?) = context.dataStore.edit {
+        if (password.isNullOrBlank()) it.remove(Keys.backupPassword) else it[Keys.backupPassword] = password
+    }
+
+    suspend fun setCategoryBudget(category: String, cents: Long) = context.dataStore.edit { p ->
+        val map = com.allenpeter.dailytracker.domain.CategoryBudgets.decode(p[Keys.categoryBudgets]).toMutableMap()
+        if (cents > 0) map[category] = cents else map.remove(category)
+        p[Keys.categoryBudgets] = com.allenpeter.dailytracker.domain.CategoryBudgets.encode(map)
+    }
+
+    /** Adds or replaces a goal (matched by id). */
+    suspend fun saveGoal(goal: com.allenpeter.dailytracker.domain.Goal) = context.dataStore.edit { p ->
+        val list = com.allenpeter.dailytracker.domain.Goals.decode(p[Keys.goals]).filter { it.id != goal.id } + goal
+        p[Keys.goals] = com.allenpeter.dailytracker.domain.Goals.encode(list.sortedBy { it.id })
+    }
+
+    suspend fun deleteGoal(id: Long) = context.dataStore.edit { p ->
+        p[Keys.goals] = com.allenpeter.dailytracker.domain.Goals.encode(com.allenpeter.dailytracker.domain.Goals.decode(p[Keys.goals]).filter { it.id != id })
+    }
+
+    /** Remembers that entries starting with this word belong in [category]. */
+    suspend fun learnCategory(note: String, category: String) {
+        val key = com.allenpeter.dailytracker.domain.LearnedCategories.keyOf(note) ?: return
+        context.dataStore.edit { p ->
+            val map = LinkedHashMap(com.allenpeter.dailytracker.domain.LearnedCategories.decode(p[Keys.learned]))
+            map.remove(key)
+            map[key] = category
+            p[Keys.learned] = com.allenpeter.dailytracker.domain.LearnedCategories.encode(map)
+        }
+    }
+
     suspend fun claimBudgetAlert(key: String): Boolean {
         var fresh = false
         context.dataStore.edit { p ->
             val seen = p[Keys.budgetAlertSent].orEmpty().split(',').filter { it.isNotBlank() }
             if (key !in seen) {
                 fresh = true
-                p[Keys.budgetAlertSent] = (seen.takeLast(6) + key).joinToString(",")
+                p[Keys.budgetAlertSent] = (seen.takeLast(60) + key).joinToString(",")
             }
         }
         return fresh
@@ -214,6 +260,9 @@ class SettingsRepository(private val context: Context) {
             it[Keys.checkIn] = settings.dailyCheckIn
             it[Keys.checkInMinutes] = settings.checkInMinutes
             it[Keys.onboarded] = true
+            it[Keys.categoryBudgets] = com.allenpeter.dailytracker.domain.CategoryBudgets.encode(settings.categoryBudgets)
+            it[Keys.goals] = com.allenpeter.dailytracker.domain.Goals.encode(settings.goals)
+            it[Keys.learned] = com.allenpeter.dailytracker.domain.LearnedCategories.encode(settings.learnedCategories)
             // App lock is deliberately not restored: it depends on this phone's screen lock.
         }
     }

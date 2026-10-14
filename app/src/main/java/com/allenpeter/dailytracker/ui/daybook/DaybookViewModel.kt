@@ -49,6 +49,9 @@ data class DaybookUiState(
     val insight: MonthInsight = MonthInsight(null, null, 0, 0),
     /** Last 6 months, oldest first, for the trend chart. */
     val trend: List<MonthTotal> = emptyList(),
+    /** This month's spending against each category's limit. */
+    val categoryBudgets: List<com.allenpeter.dailytracker.domain.CategoryBudgets.Status> = emptyList(),
+    val goals: List<com.allenpeter.dailytracker.domain.Goal> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -83,13 +86,22 @@ class DaybookViewModel(
             .map { list -> MonthlyTrend.of(list, d, 6, { it.epochDay }, { TxType.fromName(it.type) }, { it.amountCents }) }
     }
 
+    /** This month's spending per category, for the category budgets. */
+    private val monthByCategory = today.flatMapLatest { d ->
+        repository.txBetween(d.withDayOfMonth(1).toEpochDay()..d.toEpochDay()).map { list ->
+            list.filter { it.type == TxType.EXPENSE.name }.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { it.amountCents } }
+        }
+    }
+
+    private val trendAndCats = combine(trend, monthByCategory) { t, c -> t to c }
+
     val state: StateFlow<DaybookUiState> = combine(
         settingsRepository.settings,
         periodItems,
         month,
         today,
-        trend,
-    ) { settings, items, insight, day, months ->
+        trendAndCats,
+    ) { settings, items, insight, day, (months, cats) ->
         DaybookUiState(
             loading = false,
             currencyCode = settings.currencyCode,
@@ -110,6 +122,8 @@ class DaybookViewModel(
             count = items.size,
             insight = insight,
             trend = months,
+            categoryBudgets = com.allenpeter.dailytracker.domain.CategoryBudgets.statuses(settings.categoryBudgets, cats),
+            goals = settings.goals,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaybookUiState())
 
@@ -133,6 +147,18 @@ class DaybookViewModel(
 
     fun setBudget(cents: Long) {
         viewModelScope.launch { settingsRepository.setBudget(cents) }
+    }
+
+    fun setCategoryBudget(category: String, cents: Long) {
+        viewModelScope.launch { settingsRepository.setCategoryBudget(category, cents) }
+    }
+
+    fun saveGoal(goal: com.allenpeter.dailytracker.domain.Goal) {
+        viewModelScope.launch { settingsRepository.saveGoal(goal) }
+    }
+
+    fun deleteGoal(id: Long) {
+        viewModelScope.launch { settingsRepository.deleteGoal(id) }
     }
 
     fun delete(tx: TxEntity) {

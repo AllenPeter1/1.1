@@ -430,6 +430,37 @@ fun AppRoot(
             )
         }
 
+        // Daysum closed unexpectedly last time: offer to send the report (never sent automatically).
+        var crash by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) { crash = com.allenpeter.dailytracker.data.CrashLog.pending(context) }
+        crash?.let { report ->
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = {
+                    com.allenpeter.dailytracker.data.CrashLog.clear(context)
+                    crash = null
+                },
+                title = { Text("Sorry, Daysum closed unexpectedly") },
+                text = {
+                    Text(
+                        "Your data is safe. Would you like to send us a short technical report so we can fix it? " +
+                            "It contains no tasks, amounts or personal details — you choose how to send it.",
+                    )
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        com.allenpeter.dailytracker.data.CrashLog.send(context, report)
+                        crash = null
+                    }) { Text("Send report") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        com.allenpeter.dailytracker.data.CrashLog.clear(context)
+                        crash = null
+                    }) { Text("Not now") }
+                },
+            )
+        }
+
         editTask?.let { task ->
             TaskSheet(
                 initial = task,

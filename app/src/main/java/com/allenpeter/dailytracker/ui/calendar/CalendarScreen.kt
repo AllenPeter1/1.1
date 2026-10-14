@@ -79,6 +79,8 @@ fun CalendarScreen(
     var editing by remember { mutableStateOf<TaskEntity?>(null) }
 
     LaunchedEffect(state.selected) { onSelectedDay(state.selected) }
+    val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
+    val events by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.selected, calendar)
 
     fun deleteWithUndo(task: TaskEntity) {
         vm.delete(task)
@@ -126,7 +128,13 @@ fun CalendarScreen(
                 }
             }
         }
-        if (state.dayTasks.isEmpty() && state.dayTx.isEmpty()) {
+        if (!calendar.allowed && !calendar.dismissed) {
+            item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
+        }
+        items(events, key = { "e${it.id}-${it.start}" }) { e ->
+            com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
+        }
+        if (state.dayTasks.isEmpty() && state.dayTx.isEmpty() && events.isEmpty()) {
             item(key = "empty") {
                 EmptyState(
                     icon = Icons.AutoMirrored.Rounded.EventNote,

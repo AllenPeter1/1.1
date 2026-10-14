@@ -112,6 +112,10 @@ class Assistant(
         return one(parts.first(), heard, source, defaultTaskDay, today, context, ::money, ::say)
     }
 
+    private suspend fun learned(type: TxType, note: String): String? =
+        com.allenpeter.dailytracker.domain.LearnedCategories.lookup(settingsRepository.current().learnedCategories, note)
+            ?.takeIf { c -> Categories.forType(type).any { it.name == c } }
+
     private suspend fun knowledgeReply(heard: String, k: Knowledge.Result, today: LocalDate): AssistantReply {
         if (k is Knowledge.Result.FindTask) {
             val words = k.query.lowercase().split(' ').filter { it.length >= 3 && it !in FIND_SKIP }
@@ -218,10 +222,12 @@ class Assistant(
             }
 
             is SmartResult.AddMoney -> {
+                // A category the user taught Daysum ("petrol" → Transport) wins over the guess.
+                val cat = learned(r.type, r.note) ?: r.category
                 val entity = TxEntity(
                     type = r.type.name,
                     amountCents = r.amountCents,
-                    category = r.category,
+                    category = cat,
                     epochDay = r.day.toEpochDay(),
                     note = r.note.take(MAX_NOTE),
                     payment = r.payment.name,
@@ -231,7 +237,7 @@ class Assistant(
                 val id = repository.saveTx(entity, today)
                 val what = if (r.type == TxType.INCOME) "income" else "expense"
                 val extras = buildList {
-                    add(short(r.type, r.category))
+                    add(short(r.type, cat))
                     if (r.day != today) add(Dates.relativeDayLabel(r.day, today))
                     if (r.repeat != Repeat.NONE) add("repeats " + r.repeat.label.lowercase())
                 }
@@ -244,7 +250,7 @@ class Assistant(
                     spoken = if (r.type == TxType.INCOME) {
                         "Nice. ${say(r.amountCents)} income added."
                     } else {
-                        "Got it. ${say(r.amountCents)} for ${short(r.type, r.category).lowercase()}" +
+                        "Got it. ${say(r.amountCents)} for ${short(r.type, cat).lowercase()}" +
                             (if (r.day != today) ", ${spokenDay(r.day, today)}" else "") + "."
                     },
                 )

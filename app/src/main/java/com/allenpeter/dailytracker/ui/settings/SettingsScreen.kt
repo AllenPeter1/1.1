@@ -70,6 +70,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PhonelinkSetup
 import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsBrightness
@@ -135,7 +136,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, REMINDER_HELP, BACKUP_PASSWORD }
 
 @Composable
 fun SettingsScreen() {
@@ -189,6 +190,15 @@ fun SettingsScreen() {
     val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         resumes++
         if (granted) vm.setCheckIn(true) else openNotificationSettings(context)
+    }
+
+    val prompt by vm.passwordPrompt.collectAsStateWithLifecycle()
+    prompt?.let { p ->
+        EnterBackupPasswordDialog(
+            wrong = p.wrong,
+            onDismiss = vm::dismissPasswordPrompt,
+            onOpen = { pw -> vm.restore(p.uri, pw) },
+        )
     }
 
     val s = settings ?: return
@@ -319,6 +329,11 @@ fun SettingsScreen() {
                     }
                 }
             }
+            SettingRow(
+                Icons.Rounded.AlarmOn,
+                "Reminders not ringing?",
+                if (notificationsOn && exactOn && batteryOk) "All set on this phone · tap to check" else "Fix it for this phone in a few taps",
+            ) { dialog = SettingsDialog.REMINDER_HELP }
         }
 
         // ---- Security & extras ----
@@ -429,6 +444,12 @@ fun SettingsScreen() {
             ) {
                 if (hasFile) dialog = SettingsDialog.BACKUP_FREQUENCY else backupFileLauncher.launch(AutoBackup.FILE_NAME)
             }
+            SettingRow(
+                Icons.Rounded.Lock,
+                "Protect with a password",
+                if (s.backupPassword != null) "On · only you can open your backups" else "Off · lock your backups so only you can open them",
+                enabled = !busy,
+            ) { dialog = SettingsDialog.BACKUP_PASSWORD }
             PrimaryButton(
                 text = if (busy) "Backing up…" else "Back up now",
                 icon = Icons.Rounded.CloudUpload,
@@ -469,7 +490,8 @@ fun SettingsScreen() {
             ) { runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) } }
         }
         Text(
-            "Daysum ${BuildConfig.VERSION_NAME} · Your day, summed up · Everything stays on your phone",
+            "Daysum ${BuildConfig.VERSION_NAME} · Your day, summed up · Everything stays on your phone\n" +
+                com.allenpeter.dailytracker.data.BuiltInVoice.CREDITS,
             style = MaterialTheme.typography.bodySmall,
             color = Tracker.colors.faint,
             textAlign = TextAlign.Center,
@@ -541,6 +563,20 @@ fun SettingsScreen() {
                 }
             },
             dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Cancel") } },
+        )
+        SettingsDialog.BACKUP_PASSWORD -> BackupPasswordDialog(
+            hasPassword = cur.backupPassword != null,
+            onDismiss = { dialog = SettingsDialog.NONE },
+            onSave = {
+                vm.setBackupPassword(it)
+                dialog = SettingsDialog.NONE
+            },
+        )
+        SettingsDialog.REMINDER_HELP -> ReminderHelpDialog(
+            notificationsOn = notificationsOn,
+            exactOn = exactOn,
+            batteryOk = batteryOk,
+            onDismiss = { dialog = SettingsDialog.NONE },
         )
         SettingsDialog.ERASE -> ConfirmDialog(
             title = "Erase all data?",

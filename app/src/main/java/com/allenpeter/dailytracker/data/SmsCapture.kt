@@ -51,7 +51,10 @@ class SmsCapture(
         return TxEntity(
             type = parsed.type.name,
             amountCents = parsed.amountCents,
-            category = parsed.category,
+            // A shop the user already re-categorised (e.g. ENOC → Transport) keeps that category.
+            category = com.allenpeter.dailytracker.domain.LearnedCategories.lookup(settingsRepository.current().learnedCategories, note)
+                ?.takeIf { c -> com.allenpeter.dailytracker.domain.Categories.forType(parsed.type).any { it.name == c } }
+                ?: parsed.category,
             epochDay = day.toEpochDay(),
             note = note,
             payment = parsed.payment.name,

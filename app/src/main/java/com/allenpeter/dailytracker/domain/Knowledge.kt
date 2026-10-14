@@ -195,6 +195,7 @@ object Knowledge {
         "appUpdate" to "update the app, update app, new version, latest version, app update",
         "data" to "data, information, info, details",
         "crash" to "crash, crashed, crashes, crashing, force close, force closed, keeps stopping, closes by itself, closed by itself, app closed, closes suddenly, hangs, hanging, freezes, frozen, not opening, does not open",
+        "timeline" to "timeline, time line, timeline view, day view, schedule view, hour view, my day view",
         "greeting" to "greeting, good morning text, sun icon, sky icon",
         "askai" to "ask ai, ask ai button, purple button, floating button",
     ).mapValues { (_, v) -> v.split(',').map { it.trim() }.filter { it.isNotEmpty() } }
@@ -290,7 +291,7 @@ object Knowledge {
         t("assistant_questions", "assistant|voice & question|ask", "Ask about your money and plans: \"how much did I spend today / this week / this month?\", \"what did I spend on food?\", \"what's my balance?\", \"budget left?\", \"what are my tasks tomorrow?\", \"weekly report\", \"where did my money go?\" — and follow up with \"what about last month?\"."),
         t("askai", "askai", "The ✨ Ask AI button opens the Daysum assistant. Type or tap the mic to add tasks, log money, or ask about your spending."),
         t("voice_use", "voice|assistant & add|ask|use|work|how",
-            "Tap the mic (on Home, or in the assistant chat) and just talk: \"coffee 15\", \"call mom tomorrow 6pm\", or \"how much did I spend this week?\". Daysum shows what it did and can read the answer aloud."),
+            "Tap the mic (on Home, or in the assistant chat) and just talk: \"coffee 15\", \"call mom tomorrow 6pm\", or \"how much did I spend this week?\". You see your words as you speak, and on most newer phones it works offline."),
 
         // Backup
         t("backup_phone", "phone", "Moving to a new phone: on the old phone, Settings → Backup → Backup location → choose Google Drive, and tap back up. On the new phone install Daysum, then Settings → Restore a backup and pick that file. Everything comes back.", boost = "backup|restore|data|task|expense|entry"),
@@ -298,7 +299,7 @@ object Knowledge {
         t("backup_where", "backup & location", "Backups are saved where you chose in Settings → Backup → Backup location — a Google Drive folder or a folder on this phone. The file name starts with \"daysum-backup\"."),
         t("backup_auto", "backup & auto|repeat|time", "Settings → Backup → Back up automatically: Daily, Weekly or Monthly. It runs around 2 AM, like WhatsApp, to the location you chose. You can also back up any time from the same screen."),
         t("restore", "restore|undo & backup|restore", "Settings → Restore a backup, then pick your Daysum backup file (from Google Drive or a folder). Your tasks, entries and settings come back."),
-        t("backup", "backup", "Settings → Backup → Backup location → choose Google Drive (or a folder), then turn on Back up automatically. Daysum then saves a copy daily, weekly or monthly. \"Save a one-time copy\" makes a single backup now."),
+        t("backup", "backup", "Settings → Backup → Backup location → choose Google Drive (or a folder), then turn on Back up automatically. Daysum then saves a copy daily, weekly or monthly. Turn on \"Protect with a password\" so only you can open your backups."),
 
         // SMS
         t("sms_safe", "sms & safe|permission|data", "SMS access is optional. Daysum reads only bank, card and UPI payment messages to log the amount and shop — OTPs, offers and personal messages are ignored and never saved. Nothing leaves your phone: Daysum has no internet access."),
@@ -310,9 +311,9 @@ object Knowledge {
 
         // Money
         t("custom_category", "custom", "Daysum has a fixed set of categories (Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other; and Salary, Freelance, Business, Investment, Gift, Refund for income). Pick the closest one and add a note — notes are searchable."),
-        t("category", "category", "Daysum picks the category for you from your words (\"taxi\" → Transport, \"lunch\" → Food). To change it, tap the entry and choose another category. Expenses: Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other."),
-        t("budget_alert", "budget & notification|alert", "With a monthly budget set, Daysum warns you at 80% and again if you go over 100%. Set the budget in Settings → Money → Monthly budget."),
-        t("budget", "budget", "Set a monthly budget in Settings → Money → Monthly budget. Home and Daybook show how much is left and a safe amount per day, and you get alerts at 80% and 100%. Ask me \"budget left?\" any time."),
+        t("category", "category", "Daysum picks the category from your words (\"taxi\" → Transport). If you change it once, Daysum remembers — next time the same word goes to your category. Expenses: Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other."),
+        t("budget_alert", "budget & notification|alert", "Daysum warns you at 80% and again at 100% — for your monthly budget and for each category budget you set in Daybook → Budgets by category."),
+        t("budget", "budget", "Set a monthly budget in Settings → Money → Monthly budget. You can also give single categories their own limit — Daybook → Budgets by category → Add (e.g. Food 1,500). You get alerts at 80% and 100%. Ask me \"budget left?\" any time."),
         t("balance_meaning", "balance", "Balance is everything you received minus everything you spent, for the period selected in Daybook (this month, 7 days, 30 days or all time). Ask me \"what's my balance?\" for the total."),
         t("chart", "chart", "Daybook's trend chart shows six months: the solid line is spending, the dotted line is income, and the dashed line is your average. Tap a month to see what you saved or overspent."),
         t("multi_currency", "currency & multiple", "Daysum uses one currency at a time. For a payment in another currency, log the amount in your main currency and add the original in the note (e.g. \"USD 20\")."),
@@ -323,7 +324,7 @@ object Knowledge {
         t("recurring_money", "repeat & expense|income|entry|money", "Say it with a repeat: \"rent 4500 every month\" or \"netflix 39 monthly\". Or tap + → Expense, then choose Repeat. Daysum adds it again each time it's due."),
         t("payment_method", "payment", "Say how you paid — \"lunch 32 card\", \"taxi 20 cash\", \"groceries 150 upi\" — or pick Cash, Card, Bank transfer or Wallet / UPI when adding an entry."),
         t("split", "split", "Splitting bills with friends isn't built in yet. Log your own share as the expense, and add who owes what in the note."),
-        t("saving", "saving", "Saving goals aren't built in yet, but a monthly budget helps: whatever stays under it is what you saved. The trend chart shows \"Saved\" or \"Overspent\" for each month."),
+        t("saving", "saving", "Daybook → Savings goals → New: give it a name and a target (e.g. New phone, 3,000). Tap \"Add money\" whenever you put some aside and watch it fill up. It only tracks the goal — it isn't counted as spending."),
         t("loan", "loan", "Loans and money lent aren't tracked separately. Log what you pay (\"EMI 1500 every month\") as an expense and money returned as income, with a note."),
         t("receipt", "receipt", "Photos of receipts aren't supported yet — Daysum keeps everything small and private on your phone. Add the details in the entry's note instead."),
         t("bank_link", "bankLink", "Daysum never asks for bank logins. Instead it can read your bank's payment SMS on the phone — Settings → Smart features → Log bank payments automatically."),
@@ -335,8 +336,8 @@ object Knowledge {
 
         // Tasks
         t("reminder_problem", "reminder|notification & fail|delay|not|missing|late",
-            "If reminders don't ring: 1) allow notifications for Daysum, 2) Settings → Reminders → allow \"Ring reminders on time\", 3) in phone Settings → Battery, set Daysum to Unrestricted / No restrictions so it isn't put to sleep."),
-        t("battery", "battery", "Some phones put apps to sleep to save battery, which can delay reminders. In phone Settings → Apps → Daysum → Battery choose Unrestricted (or turn off battery optimisation)."),
+            "Settings → Reminders → \"Reminders not ringing?\" walks you through it: allow notifications, allow \"Alarms & reminders\", set Daysum's battery to Unrestricted and, on Xiaomi, Oppo, Realme or Vivo phones, allow Auto-start."),
+        t("battery", "battery", "Some phones put apps to sleep to save battery, which delays reminders. Settings → Reminders → \"Reminders not ringing?\" opens the right battery and Auto-start screens for your phone."),
         t("exact_alarm", "exact", "\"Alarms & reminders\" lets Daysum ring exactly on time. Settings → Reminders → Ring reminders on time → allow it."),
         t("snooze", "snooze", "When a reminder rings, tap \"Snooze 15 min\" on the notification. Or open the task and pick a new time."),
         t("repeat_task", "repeat", "Say it with a repeat: \"gym every weekday 7am\", \"pay rent every month on the 1st\", \"water plants every Sunday\". Or open a task → Repeat. When you tick it, the next one appears."),
@@ -348,6 +349,10 @@ object Knowledge {
         t("task_notes", "note", "Open a task (tap it) and type in Notes — for addresses, numbers or details."),
         t("lists", "list", "Group tasks in lists like Work or Home: open a task → List, or type a hashtag — \"send report Friday #work\". Filter by list with the chips above your tasks."),
         t("important", "important", "Mark a task important by opening it → Important, or add \"!\" or \"urgent\" when you type it. Important tasks show a star and stay on top."),
+        t("timeline", "timeline", "On Home, under Today, switch from List to Timeline: your timed tasks and calendar meetings in order, with a red \"Now\" line, and everything else under \"Anytime today\"."),
+        t("backup_password", "backup & lock|safe", "Settings → Backup → Protect with a password. Your backups are then locked: only someone with the password can restore them. Write it down — if it's forgotten, the backup can't be opened."),
+        t("goal_add", "saving & money|take|withdraw", "Daybook → Savings goals → tap \"Add money\" on the goal. Took some out? Use \"Take out\" in the same box. Tap the goal itself to rename it, change the target or delete it."),
+        t("category_budget", "budget & category", "Daybook → Budgets by category → Add, pick a category and set its monthly limit. The bar shows what's left, and you get alerts at 80% and 100%."),
         t("upcoming", "upcoming", "The Upcoming tab lists tasks with a future date, grouped by day — Tomorrow, then the days after."),
         t("history", "history", "Finished tasks go to the Done tab, newest first. Tap one to reopen it."),
         t("undo", "undo", "Right after you tick, delete or add something, tap Undo on the message at the bottom (or in the assistant chat). Deleted items can't be brought back later, so keep backups on."),
@@ -355,11 +360,11 @@ object Knowledge {
         t("delete_task", "delete & task|reminder", "Swipe a task left or right to delete it (tap Undo if it was a mistake). Or open it and tap Delete."),
         t("edit_task", "edit & task|reminder", "Tap any task to open it: change the text, date, reminder, repeat, list, checklist or notes, then save."),
         t("add_task", "add & task", "Type it on Home and press +: \"call bank tomorrow 10am\". Or tap + → Task, or use the mic. Add a time to get a reminder, and \"every Monday\" to repeat it."),
-        t("calendar", "calendar", "The Calendar tab shows your month: dots mark days with tasks or spending. Tap a day to see its tasks and entries, and + adds to that day."),
+        t("calendar", "calendar", "The Calendar tab shows your month: dots mark days with tasks or spending. Tap a day to see its tasks and entries. Tap Allow on the calendar card to also see meetings from your phone's calendar (Google, Outlook …) — read-only, nothing leaves your phone."),
         t("search", "search", "Tap the magnifier on Home to search all tasks and Daybook entries by words, notes or amounts."),
         t("preview", "preview", "As you type in the Home box, the line below shows what Daysum understood (\"Expense · AED 15 · Food\" or \"Task · Tomorrow · 10 AM\") before you add it."),
 
-        t("crash", "crash", "Sorry about that! Please update Daysum from the Play Store and restart your phone. If it keeps happening, tell us what you tapped using the email on the Play Store page — your data is safe on the phone."),
+        t("crash", "crash", "Sorry about that! If Daysum closes unexpectedly, it offers to send a short technical report the next time you open it — no personal data, and you choose how to send it. Updating from the Play Store usually fixes it too."),
 
         // Settings & app
         t("erase", "erase", "Settings → Your data → Erase all data deletes every task and entry from this phone. It can't be undone, so make a backup first."),
@@ -374,7 +379,7 @@ object Knowledge {
         t("notifications", "notification & enable|disable|permission|fail", "Daysum needs notification permission for reminders. If Settings shows \"Notifications are off\", tap it to allow, or go to phone Settings → Apps → Daysum → Notifications."),
         t("shortcut", "shortcut", "Long-press the Daysum icon for shortcuts: Add task, Add expense and Voice."),
         t("greeting", "greeting", "The sky icon follows the time of day — sunrise, sun, sunset and moon — with a matching greeting."),
-        t("privacy", "safe", "Your data stays on your phone. Daysum has no account, no ads and no tracking, and it doesn't use the internet. Only you decide where backups go.", boost = "data|app|task|expense|money|backup|sms"),
+        t("privacy", "safe", "Your data stays on your phone. Daysum has no account, no ads and no tracking, and it doesn't use the internet. You decide where backups go, and you can lock them with a password.", boost = "data|app|task|expense|money|backup|sms"),
         t("offline", "offline", "Daysum works fully offline — tasks, money, reminders and the assistant all run on your phone. Only your backup to Google Drive uses the internet, through Android."),
         t("free", "free", "Daysum is free to use, with no ads."),
         t("ads", "ads", "No ads — ever. Daysum doesn't show ads or track you."),

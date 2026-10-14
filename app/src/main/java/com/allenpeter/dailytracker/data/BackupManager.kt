@@ -64,6 +64,9 @@ class BackupManager(
                 put("budgetCents", settings.budgetCents)
                 put("dailyCheckIn", settings.dailyCheckIn)
                 put("checkInMinutes", settings.checkInMinutes)
+                put("categoryBudgets", com.allenpeter.dailytracker.domain.CategoryBudgets.encode(settings.categoryBudgets))
+                put("goals", com.allenpeter.dailytracker.domain.Goals.encode(settings.goals))
+                put("learnedCategories", com.allenpeter.dailytracker.domain.LearnedCategories.encode(settings.learnedCategories))
             })
             put("tasks", JSONArray().apply {
                 tasks.forEach { t ->
@@ -101,7 +104,24 @@ class BackupManager(
                 }
             })
         }
-        writeText(uri, json.toString(2))
+        val password = settings.backupPassword
+        if (password.isNullOrBlank()) {
+            writeText(uri, json.toString(2))
+        } else {
+            // Password-protected: only someone with the password can read it.
+            val sealed = com.allenpeter.dailytracker.domain.BackupCrypto.seal(json.toString(), password)
+            writeText(
+                uri,
+                JSONObject().apply {
+                    put("app", APP_ID)
+                    put("formatVersion", FORMAT_VERSION)
+                    put("encrypted", true)
+                    put("salt", sealed.salt)
+                    put("iv", sealed.iv)
+                    put("data", sealed.data)
+                }.toString(2),
+            )
+        }
         tasks.size + txs.size
     }
 
@@ -109,11 +129,27 @@ class BackupManager(
      * Replaces all data with the backup's content. The whole file is parsed before anything is
      * deleted, so a damaged file leaves existing data untouched. Returns the number of items restored.
      */
-    suspend fun restore(uri: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun restore(uri: Uri, password: String? = null): Int = withContext(Dispatchers.IO) {
         val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader(Charsets.UTF_8).readText() }
             ?: throw BackupException("Couldn't open the selected file.")
-        val root = runCatching { JSONObject(text) }.getOrElse { throw BackupException("This isn't a Daysum backup file.") }
-        if (root.optString("app") != APP_ID) throw BackupException("This isn't a Daysum backup file.")
+        val outer = runCatching { JSONObject(text) }.getOrElse { throw BackupException("This isn't a Daysum backup file.") }
+        if (outer.optString("app") != APP_ID) throw BackupException("This isn't a Daysum backup file.")
+        val root = if (outer.optBoolean("encrypted", false)) {
+            if (password.isNullOrEmpty()) throw BackupPasswordNeeded(wrong = false)
+            val plain = try {
+                com.allenpeter.dailytracker.domain.BackupCrypto.open(
+                    com.allenpeter.dailytracker.domain.BackupCrypto.Sealed(outer.optString("salt"), outer.optString("iv"), outer.optString("data")),
+                    password,
+                )
+            } catch (e: com.allenpeter.dailytracker.domain.BackupCrypto.WrongPassword) {
+                throw BackupPasswordNeeded(wrong = true)
+            } catch (e: IllegalArgumentException) {
+                throw BackupException("The backup file is damaged and couldn't be read.")
+            }
+            runCatching { JSONObject(plain) }.getOrElse { throw BackupException("The backup file is damaged and couldn't be read.") }
+        } else {
+            outer
+        }
         if (root.optInt("formatVersion", 0) > FORMAT_VERSION) {
             throw BackupException("This backup was made by a newer version of the app. Update the app and try again.")
         }
@@ -169,6 +205,9 @@ class BackupManager(
                     budgetCents = s.optLong("budgetCents", 0L),
                     dailyCheckIn = s.optBoolean("dailyCheckIn", false),
                     checkInMinutes = s.optInt("checkInMinutes", 21 * 60),
+                    categoryBudgets = com.allenpeter.dailytracker.domain.CategoryBudgets.decode(s.optString("categoryBudgets", "")),
+                    goals = com.allenpeter.dailytracker.domain.Goals.decode(s.optString("goals", "")),
+                    learnedCategories = com.allenpeter.dailytracker.domain.LearnedCategories.decode(s.optString("learnedCategories", "")),
                 ),
             )
         }
@@ -185,12 +224,16 @@ class BackupManager(
 
     companion object {
         const val APP_ID = "daily-tracker"
-        /** 3 = version 1.3 (task notes/checklists/lists, SMS entries). Older files still restore. */
-        const val FORMAT_VERSION = 3
+        /** 4 = version 2.0 (budgets per category, goals, password-protected backups). Older files still restore. */
+        const val FORMAT_VERSION = 4
     }
 }
 
-class BackupException(message: String) : Exception(message)
+open class BackupException(message: String) : Exception(message)
+
+/** The backup is password-protected: ask for the password (again, if [wrong]). */
+class BackupPasswordNeeded(val wrong: Boolean) :
+    BackupException(if (wrong) "That password doesn't open this backup. Try again." else "This backup is protected with a password.")
 
 private fun JSONObject.optStringOrNull(key: String): String? =
     if (!has(key) || isNull(key)) null else optString(key).takeIf { it.isNotEmpty() }

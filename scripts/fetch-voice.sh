@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Downloads Daysum's built-in voice engine (sherpa-onnx) and voices before a build.
-# They are ~75 MB, so they are NOT kept in git; GitHub Actions runs this script automatically.
+# They are ~40 MB, so they are NOT kept in git; GitHub Actions runs this script automatically.
 # Building on your own computer? Run once:  bash scripts/fetch-voice.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -38,9 +38,9 @@ fetch() {
   rm -rf "$tmp"
 }
 
-# Jenny: clear British English woman (default). L2-ARCTIC: Indian English voices (2 women, 2 men).
-# int8 packages: they run on phone (ARM) processors. The fp16 ones fail to load on ARM.
+# Jenny: clear British English woman. int8: runs on phone (ARM) processors; fp16 fails on ARM.
+# (The Indian L2-ARCTIC voices were removed: their licence doesn't allow commercial use.)
 fetch vits-piper-en_GB-jenny_dioco-medium-int8 jenny en_GB-jenny_dioco-medium.onnx
-fetch vits-piper-en_US-l2arctic-medium-int8 indian en_US-l2arctic-medium.onnx
+rm -rf "$ASSETS/indian"
 
 du -sh "$LIB" "$ASSETS"

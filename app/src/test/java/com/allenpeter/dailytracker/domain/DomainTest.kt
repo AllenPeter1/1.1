@@ -654,3 +654,41 @@ class KnowledgeTest {
         }
     }
 }
+
+class MoneyPlansTest {
+    @Test fun budgetsGoalsAndLearnedSurviveSaving() {
+        val b = mapOf("Food & Dining" to 150000L, "Transport" to 40000L)
+        assertEquals(b, CategoryBudgets.decode(CategoryBudgets.encode(b)))
+        val goals = listOf(Goal(1, "New phone\twith\ttabs \\ and\nlines", 300000, 120000), Goal(2, "Trip", 500000))
+        assertEquals(goals, Goals.decode(Goals.encode(goals)))
+        val learned = mapOf("petrol" to "Transport", "enoc" to "Transport")
+        assertEquals(learned, LearnedCategories.decode(LearnedCategories.encode(learned)))
+        assertEquals("petrol", LearnedCategories.keyOf("Petrol at ENOC"))
+        assertEquals("enoc", LearnedCategories.keyOf("ENOC · AED 50.00"))
+        assertEquals("Transport", LearnedCategories.lookup(learned, "petrol 120"))
+        assertTrue(CategoryBudgets.decode(null).isEmpty())
+    }
+
+    @Test fun budgetLevels() {
+        val st = CategoryBudgets.statuses(mapOf("Food & Dining" to 1000L, "Transport" to 1000L), mapOf("Food & Dining" to 850L, "Transport" to 1200L))
+        assertEquals("Transport", st.first().category)
+        assertEquals(BudgetLevel.OVER, st.first().level)
+        assertEquals(BudgetLevel.WARNING, st[1].level)
+        assertTrue(Goal(1, "x", 100, 100).done)
+    }
+
+    @Test fun encryptedBackupsNeedTheRightPassword() {
+        val sealed = BackupCrypto.seal("{\"hello\":\"world\"}", "secret123")
+        assertEquals("{\"hello\":\"world\"}", BackupCrypto.open(sealed, "secret123"))
+        assertTrue(runCatching { BackupCrypto.open(sealed, "wrong") }.exceptionOrNull() is BackupCrypto.WrongPassword)
+    }
+}
+
+class IndianMoneyTest {
+    @Test fun lakhAndCroreGrouping() {
+        assertEquals("₹1,23,456.50", Money.format(12345650, "INR"))
+        assertEquals("₹999.00", Money.format(99900, "INR"))
+        assertEquals("₹1,00,00,000.00", Money.format(1000000000, "INR"))
+        assertEquals("-₹5,000.00", Money.format(-500000, "INR"))
+    }
+}

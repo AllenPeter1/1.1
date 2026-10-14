@@ -55,6 +55,30 @@ class AppContainer(val context: Context) {
             if (TxType.fromName(tx.type) != TxType.EXPENSE) return
             val s = settingsRepository.current()
             if (!s.budgetAlerts) return
+            val monthKey = "${today.year}-${today.monthValue}"
+            // Budget for this entry's category, if one is set.
+            s.categoryBudgets[tx.category]?.let { limit ->
+                val catSpent = repository.spentIn(tx.category, today.withDayOfMonth(1).toEpochDay()..today.toEpochDay())
+                val st = com.allenpeter.dailytracker.domain.CategoryBudgets.Status(tx.category, limit, catSpent)
+                val name = com.allenpeter.dailytracker.domain.Categories.find(TxType.EXPENSE, tx.category).short
+                when (st.level) {
+                    BudgetLevel.OVER -> if (settingsRepository.claimBudgetAlert("$monthKey:cat:${tx.category}:100")) {
+                        Notifications.showBudgetAlert(
+                            context,
+                            "$name budget is used up",
+                            "Spent ${Money.format(catSpent, s.currencyCode)} of ${Money.format(limit, s.currencyCode)} on ${name.lowercase()} this month.",
+                        )
+                    }
+                    BudgetLevel.WARNING -> if (settingsRepository.claimBudgetAlert("$monthKey:cat:${tx.category}:80")) {
+                        Notifications.showBudgetAlert(
+                            context,
+                            "80% of your $name budget is used",
+                            "${Money.format(st.leftCents, s.currencyCode)} left for ${name.lowercase()} this month.",
+                        )
+                    }
+                    BudgetLevel.OK -> Unit
+                }
+            }
             val spent = repository.spentOnce(today.withDayOfMonth(1).toEpochDay()..today.toEpochDay())
             val b = BudgetStatus.of(s.budgetCents, spent, today) ?: return
             val month = "${today.year}-${today.monthValue}"
@@ -102,6 +126,7 @@ class DailyTrackerApp : Application() {
     @OptIn(FlowPreview::class)
     override fun onCreate() {
         super.onCreate()
+        com.allenpeter.dailytracker.data.CrashLog.install(this)
         // The ":voice" process only plays the built-in voice; it needs none of the app's start-up work.
         if (processName().endsWith(":voice")) return
         container = AppContainer(this)

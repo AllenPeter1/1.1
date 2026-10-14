@@ -147,6 +147,14 @@ class EntryViewModel(
                 externalId = base?.externalId,
             )
             repository.saveTx(entity)
+            // Learn from the user: if they correct a category (or pick one Daysum couldn't guess),
+            // entries starting with the same word get that category from now on.
+            val note = entity.note
+            if (note.isNotBlank()) {
+                val fixed = base != null && base.category != entity.category
+                val taught = base == null && com.allenpeter.dailytracker.domain.CategoryGuess.guess(s.type, note) == "Other" && entity.category != "Other"
+                if (fixed || taught) runCatching { settingsRepository.learnCategory(note, entity.category) }
+            }
             val amount = Money.format(entity.amountCents, s.currencyCode)
             val message = when {
                 base != null -> "Entry updated"

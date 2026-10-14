@@ -33,7 +33,7 @@ class BuiltInVoice(private val context: Context) {
     fun isAvailable(): Boolean =
         runCatching { context.assets.list("voices/jenny")?.contains("model.onnx") == true }.getOrDefault(false)
 
-    fun option(id: String?): Option? = OPTIONS.firstOrNull { it.id == (id ?: DEFAULT_ID) }
+    fun option(id: String?): Option? = OPTIONS.firstOrNull { it.id == (id ?: DEFAULT_ID) } ?: OPTIONS.first()
 
     /** Loads the model in the background so the first answer isn't delayed. */
     fun warmUp(id: String?) {
@@ -274,18 +274,13 @@ class BuiltInVoice(private val context: Context) {
 
         const val DEFAULT_ID = "builtin:jenny"
 
-        /** Speaker numbers are positions in the L2-ARCTIC voice pack (Hindi-speaking English speakers). */
+        /** One clear voice for everyone (the Indian L2-ARCTIC voices were removed: non-commercial licence). */
         val OPTIONS = listOf(
             Option("builtin:jenny", "jenny", 0, "Jenny (Dioco)", "Woman · clear, neutral British English"),
-            Option("builtin:priya", "indian", 2, "Priya", "Woman · Indian English"),
-            Option("builtin:ananya", "indian", 9, "Ananya", "Woman · Indian English"),
-            Option("builtin:arjun", "indian", 10, "Arjun", "Man · Indian English"),
-            Option("builtin:rohan", "indian", 19, "Rohan", "Man · Indian English"),
         )
 
-        /** Shown under the voice list; Jenny's licence asks for this credit. */
-        const val CREDITS = "Voices: Jenny (Dioco) · Indian voices from the L2-ARCTIC corpus (CC BY-NC 4.0) · " +
-            "voice engine: sherpa-onnx (Apache 2.0) with Piper models."
+        /** Jenny's licence asks for this credit; shown in Settings → About. */
+        const val CREDITS = "Voice: Jenny (Dioco) · voice engine: sherpa-onnx (Apache 2.0) with Piper models."
 
         fun isBuiltIn(id: String?): Boolean = id == null || id.startsWith("builtin:")
 

@@ -31,6 +31,7 @@ object Money {
         showDecimals: Boolean = true,
     ): String {
         val currency = currencyOrDefault(currencyCode)
+        if (currency.currencyCode == "INR") return indian(cents, showDecimals)
         val nf = NumberFormat.getCurrencyInstance(locale).apply {
             this.currency = currency
             val digits = if (showDecimals) currency.defaultFractionDigits.coerceIn(0, 2) else 0
@@ -39,6 +40,21 @@ object Money {
             roundingMode = RoundingMode.HALF_UP
         }
         return nf.format(toDecimal(cents))
+    }
+
+    /** Rupees the Indian way, whatever the phone's language: ₹1,23,456.50 (lakh and crore grouping). */
+    fun indian(cents: Long, showDecimals: Boolean = true): String {
+        val v = toDecimal(cents).abs().setScale(if (showDecimals) 2 else 0, RoundingMode.HALF_UP)
+        val whole = v.toBigInteger().toString()
+        val grouped = if (whole.length <= 3) {
+            whole
+        } else {
+            val last3 = whole.takeLast(3)
+            val rest = whole.dropLast(3)
+            rest.reversed().chunked(2).joinToString(",").reversed() + "," + last3
+        }
+        val decimals = if (showDecimals) "." + v.toPlainString().substringAfter('.', "00").padEnd(2, '0').take(2) else ""
+        return (if (cents < 0) "-" else "") + "₹" + grouped + decimals
     }
 
     /** Short form for chart labels and tight spaces: 950, 1.2K, 3.4M (no currency symbol). */

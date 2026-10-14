@@ -35,16 +35,20 @@ fun BudgetDialog(
     currentCents: Long,
     onDismiss: () -> Unit,
     onSave: (Long) -> Unit,
+    title: String = "Monthly budget",
+    message: String = "How much do you want to spend each month at most? You'll see what's left, and a daily allowance, on Home and Daybook.",
+    removeLabel: String = "Remove budget",
+    fieldLabel: String = "Budget",
 ) {
     var text by rememberSaveable { mutableStateOf(if (currentCents > 0) Money.plain(currentCents).removeSuffix(".00") else "") }
     val parsed = parseBudget(text)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Monthly budget") },
+        title = { Text(title) },
         text = {
             Column {
                 Text(
-                    "How much do you want to spend each month at most? You'll see what's left, and a daily allowance, on Home and Daybook.",
+                    message,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -52,7 +56,7 @@ fun BudgetDialog(
                 OutlinedTextField(
                     value = text,
                     onValueChange = { new -> text = new.filter { it.isDigit() || it == '.' || it == ',' }.take(12) },
-                    label = { Text("Budget (${Money.symbol(currencyCode)})") },
+                    label = { Text("$fieldLabel (${Money.symbol(currencyCode)})") },
                     singleLine = true,
                     isError = parsed == null,
                     supportingText = { if (parsed == null) Text("Enter a number, like 3000") },
@@ -67,7 +71,7 @@ fun BudgetDialog(
         },
         dismissButton = {
             if (currentCents > 0) {
-                TextButton(onClick = { onSave(0) }) { Text("Remove budget", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { onSave(0) }) { Text(removeLabel, color = MaterialTheme.colorScheme.error) }
             } else {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }

@@ -68,6 +68,10 @@ class ReminderReceiver : BroadcastReceiver() {
                         Notifications.cancelTask(context, taskId)
                         c.reminderScheduler.snooze(taskId, 15)
                     }
+                    ACTION_SNOOZE_HOUR -> {
+                        Notifications.cancelTask(context, taskId)
+                        c.reminderScheduler.snooze(taskId, 60)
+                    }
                     ACTION_CHECK_IN -> {
                         val settings = c.settingsRepository.current()
                         val today = LocalDate.now()
@@ -94,6 +98,7 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_TASK = "com.allenpeter.dailytracker.REMINDER_TASK"
         const val ACTION_DONE = "com.allenpeter.dailytracker.REMINDER_DONE"
         const val ACTION_SNOOZE = "com.allenpeter.dailytracker.REMINDER_SNOOZE"
+        const val ACTION_SNOOZE_HOUR = "com.allenpeter.dailytracker.REMINDER_SNOOZE_HOUR"
         const val ACTION_CHECK_IN = "com.allenpeter.dailytracker.CHECK_IN"
         const val ACTION_TEST = "com.allenpeter.dailytracker.REMINDER_TEST"
         const val EXTRA_TASK_ID = "task_id"

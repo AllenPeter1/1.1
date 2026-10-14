@@ -162,8 +162,33 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
         _messages.send(if (f == BackupFrequency.OFF) "Automatic backup is off" else "Automatic backup: ${f.label.lowercase()}")
     }
 
-    fun restore(uri: Uri) = runFileTask {
-        val n = c.backupManager.restore(uri)
+    /** Set when a backup needs its password; the screen asks for it. */
+    data class PasswordPrompt(val uri: Uri, val wrong: Boolean)
+    private val _passwordPrompt = MutableStateFlow<PasswordPrompt?>(null)
+    val passwordPrompt: StateFlow<PasswordPrompt?> = _passwordPrompt.asStateFlow()
+    fun dismissPasswordPrompt() {
+        _passwordPrompt.value = null
+    }
+
+    fun setBackupPassword(password: String?) = act {
+        settingsRepository.setBackupPassword(password)
+        _messages.send(if (password.isNullOrBlank()) "Backups are no longer password-protected" else "Backups are now protected with your password")
+        // Re-save the backup straight away so the copy in Drive is protected too.
+        if (settingsRepository.current().backupUri != null) runCatching { c.autoBackup.backupNow() }
+    }
+
+    fun restore(uri: Uri, password: String? = null) = runFileTask {
+        _passwordPrompt.value = null
+        // On this phone, try the saved backup password first.
+        val pw = password ?: settingsRepository.current().backupPassword
+        val n = try {
+            c.backupManager.restore(uri, pw)
+        } catch (e: com.allenpeter.dailytracker.data.BackupPasswordNeeded) {
+            _passwordPrompt.value = PasswordPrompt(uri, wrong = password != null)
+            return@runFileTask ""
+        }
+        // Restored with a password: keep protecting new backups with it.
+        if (!pw.isNullOrBlank()) settingsRepository.setBackupPassword(pw)
         c.rearmEverything()
         // Like WhatsApp: after restoring from a file, keep backing up to that same file.
         if (settingsRepository.current().backupUri == null && c.autoBackup.useLocation(uri)) {
@@ -207,7 +232,7 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
             } finally {
                 _busy.value = false
             }
-            _messages.send(message)
+            if (message.isNotEmpty()) _messages.send(message)
         }
     }
 }
