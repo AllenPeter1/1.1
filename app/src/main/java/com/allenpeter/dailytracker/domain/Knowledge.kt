@@ -315,7 +315,7 @@ object Knowledge {
         t("sms_missing", "sms & fail|missing|not|work", "If a bank payment wasn't spotted: check Settings → Smart features says \"Spotting bank payments\", that Daysum is switched on in Android's Notification access, and that your Messages app shows notifications. Some phones stop apps in the background to save battery — allow Daysum to run in the background. You can always share the SMS to Daysum (Share → Add to Daysum) or type it, like \"lulu 45\"."),
         t("sms_duplicate", "sms|entry|expense|income & duplicate", "Daysum remembers each bank SMS it has added, so the same message isn't added twice. If you see a double, swipe one entry away to delete it."),
         t("sms_off", "sms & disable", "To stop spotting bank payments: Settings → Smart features → Spotting bank payments → Turn off. You can also remove Daysum from Notification access in Android settings."),
-        t("sms_share", "sms & share", "You can share or copy any bank SMS into Daysum: long-press the SMS → Share → Add to Daysum, or copy it and tap + → Paste bank SMS. Daysum reads the amount and shop."),
+        t("sms_share", "sms & share", "You can share or copy any bank SMS into Daysum: long-press the SMS → Share → Add to Daysum, or copy it and paste it into the assistant (Ask AI). Daysum reads the amount and shop."),
         t("sms", "sms", "Turn on Settings → Smart features → Spot bank payments automatically. When your bank texts you or its app sends an alert, Daysum spots the payment and offers it — one tap to add, or collected in Daybook to review. No bank login, no SMS permission, and nothing is uploaded.", boost = "add|expense|income|auto|entry|money"),
 
         // Money

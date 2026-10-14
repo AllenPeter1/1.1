@@ -51,7 +51,7 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 
 ### SMS declaration (only for a LATER release with automatic SMS)
 The first release ships **without** SMS permissions (`Features.AUTO_SMS = false`); bank SMS are added with
-"Paste bank SMS" in the + menu or Share → Add to Daysum. To add automatic logging in an update: set
+pasting them into the assistant or Share → Add to Daysum. To add automatic logging in an update: set
 `Features.AUTO_SMS = true` in `data/Features.kt`, put back in `AndroidManifest.xml` the two permissions
 `<uses-permission android:name="android.permission.RECEIVE_SMS" />` and
 `<uses-permission android:name="android.permission.READ_SMS" />` and the receiver

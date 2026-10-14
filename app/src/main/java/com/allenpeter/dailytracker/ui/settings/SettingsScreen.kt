@@ -301,11 +301,6 @@ fun SettingsScreen() {
                         "Bank SMS and bank app alerts become entries — you confirm each one",
                     ) { dialog = SettingsDialog.PAY_SETUP }
                 }
-                SettingRow(
-                    Icons.Rounded.Sms,
-                    "Add bank SMS in one tap",
-                    "Copy the SMS → + → Paste bank SMS, or Share → Add to Daysum",
-                ) { dialog = SettingsDialog.SMS_INFO }
             } else if (s.smsAuto && smsReceivable) {
                 SettingRow(
                     Icons.Rounded.Sms,
@@ -613,7 +608,7 @@ fun SettingsScreen() {
                 Text(
                     "Two quick ways, no permissions needed:\n\n" +
                         "• In your Messages app, long-press the bank, card or UPI SMS → Share → Add to Daysum.\n" +
-                        "• Or copy the SMS, then in Daysum tap + → Paste bank SMS.\n\n" +
+                        "• Or copy the SMS and paste it into the assistant (Ask AI).\n\n" +
                         "Daysum reads the amount, shop and date and adds the entry. You can edit it any time. " +
                         "Daysum never reads your other messages.",
                 )

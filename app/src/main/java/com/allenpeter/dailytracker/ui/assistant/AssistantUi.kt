@@ -170,7 +170,8 @@ class AssistantViewModel(private val c: AppContainer) : ViewModel() {
             AssistantReply(
                 heard = "",
                 reply = "Hi! I'm your Daysum assistant. Add a task (\u201ccall mom tomorrow 6pm\u201d), log money " +
-                    "(\u201ccoffee 15\u201d), or ask me anything about your day and spending.",
+                    "(\u201ccoffee 15\u201d), or ask me anything about your day and spending.\n\n" +
+                    "Tip: copy a bank SMS and paste it here \u2014 I\u2019ll add it as an entry.",
                 kind = AssistantReply.Kind.ANSWER,
             ),
         )
@@ -361,7 +362,7 @@ fun AssistantSheet(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it.take(300) },
-                    placeholder = { Text("Ask a follow-up or add something") },
+                    placeholder = { Text("Ask, add something, or paste a bank SMS") },
                     singleLine = true,
                     shape = RoundedCornerShape(24.dp),
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
