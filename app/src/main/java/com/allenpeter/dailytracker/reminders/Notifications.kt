@@ -22,6 +22,7 @@ object Notifications {
     const val CHANNEL_CHECK_IN = "daily_check_in"
     const val CHANNEL_MONEY = "money_alerts"
     const val CHANNEL_SUMMARY = "weekly_summary"
+    const val CHANNEL_PAYMENTS = "payments_spotted"
     private const val BUDGET_ID = Int.MAX_VALUE - 6
     private const val WEEKLY_ID = Int.MAX_VALUE - 7
     private const val BRAND = 0xFF2F54EB.toInt()
@@ -43,6 +44,11 @@ object Notifications {
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_MONEY, "Money alerts", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 description = "Entries added from bank SMS, and budget warnings"
+            },
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_PAYMENTS, "Payments spotted", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "A bank payment was spotted — add it to your Daybook with one tap"
             },
         )
         nm.createNotificationChannel(
@@ -157,6 +163,39 @@ object Notifications {
             .setContentIntent(open)
             .addAction(0, "Edit", open)
             .addAction(0, "Undo", undo)
+        notify(context, id, builder)
+    }
+
+    /** "Payment spotted: AED 45.00 · Lulu Hypermarket" with Add to Daybook / Ignore. */
+    @SuppressLint("MissingPermission")
+    fun showPaymentSpotted(context: Context, p: com.allenpeter.dailytracker.data.PaymentSpotter.Pending, title: String, text: String) {
+        if (!canPost(context)) return
+        val id = com.allenpeter.dailytracker.data.PaymentSpotter.notificationId(p.id)
+        fun act(action: String, code: Int) = PendingIntent.getBroadcast(
+            context, id + code,
+            Intent(context, com.allenpeter.dailytracker.data.PaymentActionReceiver::class.java)
+                .setAction(action)
+                .putExtra(com.allenpeter.dailytracker.data.PaymentActionReceiver.EXTRA_ID, p.id),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val open = PendingIntent.getActivity(
+            context, id,
+            Intent(context, MainActivity::class.java)
+                .setAction(MainActivity.ACTION_OPEN_DAYBOOK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_PAYMENTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(BRAND)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(open)
+            .addAction(0, "Add to Daybook", act(com.allenpeter.dailytracker.data.PaymentActionReceiver.ACTION_ADD, 1))
+            .addAction(0, "Ignore", act(com.allenpeter.dailytracker.data.PaymentActionReceiver.ACTION_IGNORE, 2))
         notify(context, id, builder)
     }
 

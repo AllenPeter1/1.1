@@ -136,7 +136,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS }
 
 @Composable
 fun SettingsScreen() {
@@ -155,6 +155,11 @@ fun SettingsScreen() {
         onPauseOrDispose { }
     }
     val notificationsOn = remember(resumes) { Notifications.canPost(context) }
+    // "Spot bank payments": on in Daysum + Android's Notification access.
+    var payVersion by remember { mutableIntStateOf(0) }
+    val payOn = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.on(context) }
+    val payAccess = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.accessGranted(context) }
+    val payMode = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.mode(context) }
     val exactOn = remember(resumes) { vm.canUseExactTiming() }
     val batteryOk = remember(resumes) { vm.isBatteryUnrestricted() }
     val lockAvailable = remember(resumes) { AppLock.isAvailable(context) }
@@ -254,6 +259,24 @@ fun SettingsScreen() {
         GroupTitle("Smart features")
         SettingsCard(padded = false) {
             if (!com.allenpeter.dailytracker.data.Features.AUTO_SMS) {
+                when {
+                    payOn && payAccess -> SettingRow(
+                        Icons.Rounded.Sms,
+                        "Spotting bank payments",
+                        if (payMode == com.allenpeter.dailytracker.data.PaymentSpotter.Mode.QUIET) "On · collected quietly in Daybook to review"
+                        else "On · a notification for each payment",
+                    ) { dialog = SettingsDialog.PAY_OPTIONS }
+                    payOn -> SettingRow(
+                        Icons.Rounded.Sms,
+                        "Finish setup: allow notification access",
+                        "Needed to spot bank payments — tap to open Android settings",
+                    ) { dialog = SettingsDialog.PAY_FINISH }
+                    else -> SettingRow(
+                        Icons.Rounded.Sms,
+                        "Spot bank payments automatically",
+                        "Bank SMS and bank app alerts become entries — you confirm each one",
+                    ) { dialog = SettingsDialog.PAY_SETUP }
+                }
                 SettingRow(
                     Icons.Rounded.Sms,
                     "Add bank SMS in one tap",
@@ -589,6 +612,101 @@ fun SettingsScreen() {
                 }) { Text("Allow SMS access") }
             },
             dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Not now") } },
+        )
+        SettingsDialog.PAY_SETUP -> AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Spot bank payments automatically?") },
+            text = {
+                Text(
+                    "When your bank texts you or its app sends an alert, Daysum spots the payment and asks if you want to add it " +
+                        "— for example “AED 45.00 at Lulu Hypermarket”.\n\n" +
+                        "• Only payment alerts are used. Chats, OTPs, offers and other notifications are ignored and never stored.\n" +
+                        "• Nothing is added until you tap Add.\n" +
+                        "• Nothing leaves your phone — Daysum has no internet access.\n\n" +
+                        "Next, Android opens “Notification access”: switch on Daysum, then come back.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = SettingsDialog.NONE
+                    com.allenpeter.dailytracker.data.PaymentSpotter.setOn(context, true)
+                    payVersion++
+                    com.allenpeter.dailytracker.data.PaymentSpotter.openAccessSettings(context)
+                }) { Text("Turn on") }
+            },
+            dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Not now") } },
+        )
+        SettingsDialog.PAY_FINISH -> AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Allow notification access") },
+            text = {
+                Text(
+                    "In Android settings, find Daysum under “Notification access” (or “Device & app notifications”) and switch it on.\n\n" +
+                        "If Android says “Restricted setting”: open Settings → Apps → Daysum, tap ⋮ (top right) → " +
+                        "“Allow restricted settings”, then try again.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    dialog = SettingsDialog.NONE
+                    com.allenpeter.dailytracker.data.PaymentSpotter.openAccessSettings(context)
+                }) { Text("Open settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    dialog = SettingsDialog.NONE
+                    com.allenpeter.dailytracker.data.PaymentSpotter.setOn(context, false)
+                    payVersion++
+                }) { Text("Cancel setup") }
+            },
+        )
+        SettingsDialog.PAY_OPTIONS -> AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Bank payments") },
+            text = {
+                Column {
+                    Text(
+                        "When Daysum spots a payment:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    listOf(
+                        com.allenpeter.dailytracker.data.PaymentSpotter.Mode.NOTIFY to "Notify me each time — add with one tap",
+                        com.allenpeter.dailytracker.data.PaymentSpotter.Mode.QUIET to "Collect quietly — review them in Daybook",
+                    ).forEach { (m, label) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.setMode(context, m)
+                                    payVersion++
+                                }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(
+                                selected = payMode == m,
+                                onClick = {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.setMode(context, m)
+                                    payVersion++
+                                },
+                            )
+                            Text(label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Done") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    dialog = SettingsDialog.NONE
+                    com.allenpeter.dailytracker.data.PaymentSpotter.setOn(context, false)
+                    payVersion++
+                    messenger.show("Turned off. You can also remove Daysum from Notification access in Android settings.")
+                }) { Text("Turn off", color = MaterialTheme.colorScheme.error) }
+            },
         )
         SettingsDialog.SMS_IMPORT -> ConfirmDialog(
             title = "Import recent bank SMS?",

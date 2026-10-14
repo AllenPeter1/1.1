@@ -262,6 +262,7 @@ fun AppRoot(
             ShortcutAction.ADD_ENTRY -> navController.navigate(Routes.newEntry()) { launchSingleTop = true }
             ShortcutAction.ADD_TASK -> newTaskDay = LocalDate.now().toEpochDay()
             ShortcutAction.VOICE -> listen()
+            ShortcutAction.OPEN_DAYBOOK -> navController.navigateTab(Routes.DAYBOOK)
             is ShortcutAction.OpenEntry -> navController.navigate(Routes.editEntry(s.id)) { launchSingleTop = true }
             is ShortcutAction.Shared -> assistantVm.handle(s.text, SmsCapture.SOURCE_SMS, LocalDate.now(), showSheet = true) { r ->
                 afterAdd(r, viaSheet = true)

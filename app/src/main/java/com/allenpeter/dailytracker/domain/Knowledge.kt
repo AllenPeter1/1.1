@@ -311,12 +311,12 @@ object Knowledge {
         t("backup", "backup", "Settings → Backup → Backup location → choose Google Drive (or a folder), then turn on Back up automatically. Daysum then saves a copy daily, weekly or monthly. Turn on \"Protect with a password\" so only you can open your backups."),
 
         // SMS
-        t("sms_safe", "sms & safe|permission|data", "Daysum doesn't ask for SMS access. It only sees a bank SMS you share or paste into it, keeps just the amount, shop and date, and nothing leaves your phone — Daysum has no internet access."),
-        t("sms_missing", "sms & fail|missing|not|work", "If a bank SMS wasn't added: copy the whole message and tap + → Paste bank SMS, or long-press it in Messages → Share → Add to Daysum. Some banks use unusual formats — then add it by typing, like \"lulu 45\"."),
+        t("sms_safe", "sms & safe|permission|data", "Daysum never reads your SMS inbox. With \"Spot bank payments\" on, it glances at new notifications only to find bank payment alerts — chats, OTPs, offers and everything else are ignored and never stored. Nothing is added until you tap Add, and nothing leaves your phone: Daysum has no internet access."),
+        t("sms_missing", "sms & fail|missing|not|work", "If a bank payment wasn't spotted: check Settings → Smart features says \"Spotting bank payments\", that Daysum is switched on in Android's Notification access, and that your Messages app shows notifications. Some phones stop apps in the background to save battery — allow Daysum to run in the background. You can always share the SMS to Daysum (Share → Add to Daysum) or type it, like \"lulu 45\"."),
         t("sms_duplicate", "sms|entry|expense|income & duplicate", "Daysum remembers each bank SMS it has added, so the same message isn't added twice. If you see a double, swipe one entry away to delete it."),
-        t("sms_off", "sms & disable", "Daysum never reads your SMS on its own — it only adds a bank SMS when you share or paste one, so there's nothing to turn off."),
+        t("sms_off", "sms & disable", "To stop spotting bank payments: Settings → Smart features → Spotting bank payments → Turn off. You can also remove Daysum from Notification access in Android settings."),
         t("sms_share", "sms & share", "You can share or copy any bank SMS into Daysum: long-press the SMS → Share → Add to Daysum, or copy it and tap + → Paste bank SMS. Daysum reads the amount and shop."),
-        t("sms", "sms", "Add a bank, card or UPI payment from its SMS in one tap: long-press the SMS in Messages → Share → Add to Daysum, or copy it and tap + → Paste bank SMS. No bank login and no SMS permission needed.", boost = "add|expense|income|auto|entry|money"),
+        t("sms", "sms", "Turn on Settings → Smart features → Spot bank payments automatically. When your bank texts you or its app sends an alert, Daysum spots the payment and offers it — one tap to add, or collected in Daybook to review. No bank login, no SMS permission, and nothing is uploaded.", boost = "add|expense|income|auto|entry|money"),
 
         // Money
         t("custom_category", "custom", "Daysum has a fixed set of categories (Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other; and Salary, Freelance, Business, Investment, Gift, Refund for income). Pick the closest one and add a note — notes are searchable."),
@@ -336,7 +336,7 @@ object Knowledge {
         t("saving", "saving", "Daybook → Savings goals → New: give it a name and a target (e.g. New phone, 3,000). Tap \"Add money\" whenever you put some aside and watch it fill up. It only tracks the goal — it isn't counted as spending."),
         t("loan", "loan", "Loans and money lent aren't tracked separately. Log what you pay (\"EMI 1500 every month\") as an expense and money returned as income, with a note."),
         t("receipt", "receipt", "Photos of receipts aren't supported yet — Daysum keeps everything small and private on your phone. Add the details in the entry's note instead."),
-        t("bank_link", "bankLink", "Daysum never asks for bank logins. Instead, share or paste your bank's payment SMS into Daysum and it becomes an entry."),
+        t("bank_link", "bankLink", "Daysum never asks for bank logins. Instead, turn on \"Spot bank payments\" in Settings and it offers each bank payment alert as an entry — or share a bank SMS to Daysum."),
         t("delete_entry", "delete & expense|income|entry|money", "Swipe an entry left or right in Daybook to delete it (Undo appears right away). Or tap it and use the delete icon at the top."),
         t("edit_entry", "edit & expense|income|entry|money", "Tap the entry in Daybook to open it, change the amount, category, date, payment or note, then save."),
         t("add_income", "add & income", "Say or type it: \"salary 12000\", \"received 500 from dad\", \"freelance 3000\". Or tap + → Income."),

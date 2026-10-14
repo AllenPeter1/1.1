@@ -134,6 +134,7 @@ class MainActivity : FragmentActivity() {
             ACTION_ADD_ENTRY -> ShortcutAction.ADD_ENTRY
             ACTION_ADD_TASK -> ShortcutAction.ADD_TASK
             ACTION_VOICE -> ShortcutAction.VOICE
+            ACTION_OPEN_DAYBOOK -> ShortcutAction.OPEN_DAYBOOK
             ACTION_OPEN_ENTRY -> intent.getLongExtra(EXTRA_ENTRY_ID, -1L).takeIf { it > 0 }
                 ?.let { ShortcutAction.OpenEntry(it) } ?: pendingShortcut
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()?.takeIf { it.isNotEmpty() }
@@ -147,6 +148,7 @@ class MainActivity : FragmentActivity() {
         const val ACTION_ADD_TASK = "com.allenpeter.dailytracker.ADD_TASK"
         const val ACTION_VOICE = "com.allenpeter.dailytracker.VOICE"
         const val ACTION_OPEN_ENTRY = "com.allenpeter.dailytracker.OPEN_ENTRY"
+        const val ACTION_OPEN_DAYBOOK = "com.allenpeter.dailytracker.OPEN_DAYBOOK"
         const val EXTRA_ENTRY_ID = "entry_id"
         private const val KEY_LOCKED = "locked"
         /** File pickers and the share sheet briefly background the app; don't re-lock for those. */

@@ -35,7 +35,13 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 ### Data safety form
 - Does your app collect or share any of the required user data types? → **No**
   (Data processed only on the device and never sent off it is not "collected" under Play's definition.
-  This includes bank SMS the user shares or pastes in, which are read and stored only on the phone.)
+  This includes bank payment alerts read by "Spot bank payments" and SMS the user shares or pastes in —
+  all processed and stored only on the phone.)
+- **Notification access ("Spot bank payments")**: Play asks for a clear in-app explanation before the user is sent to
+  Android's Notification access screen. Daysum shows one (Settings → Smart features → Spot bank payments → dialog
+  explaining what is read, what is ignored, and that nothing leaves the phone) — keep it if you change the flow. In the
+  store listing and privacy policy it is described as optional and off by default. Testing a sideloaded APK on Android
+  13+: Android may show "Restricted setting" — open App info → ⋮ → Allow restricted settings (Play installs don't need this).
 - Is all user data encrypted in transit? → Not applicable (no data leaves the device)
 - Do you provide a way for users to request that their data be deleted? → Yes: Settings → Erase all data, or uninstall
 - Result shown on your listing: **"No data collected · No data shared"**.
@@ -81,7 +87,7 @@ If that declaration is rejected, simply switch back to the release setup above �
 >
 > 💰 DAYBOOK & SAVINGS GOALS
 > • 12 categories, cash / card / bank / UPI, recurring rent, bills and salary
-> • Share or paste a bank SMS and it becomes an entry — no SMS permission needed
+> • Spots bank payment alerts and offers them as entries — one tap to add, or review them later (optional)
 > • Savings goals with a piggy bank that fills up
 > • Pie chart of money in vs out, and a 6-month trend
 >

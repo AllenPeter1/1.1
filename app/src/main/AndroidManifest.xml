@@ -78,6 +78,22 @@
             android:exported="false"
             android:process=":voice" />
 
+        <!-- "Spot bank payments": reads bank SMS / bank app notifications on the phone, only after the
+             user turns it on and allows Notification access. Nothing is uploaded (no INTERNET permission). -->
+        <service
+            android:name=".data.PaymentListener"
+            android:label="@string/payment_listener_label"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".data.PaymentActionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".reminders.ReminderReceiver"
             android:exported="false" />

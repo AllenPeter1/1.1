@@ -101,6 +101,14 @@ fun DaybookScreen(
         vm.refreshDate()
         onPauseOrDispose { }
     }
+    // Bank payments spotted from notifications, waiting for a yes.
+    val spottedContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.allenpeter.dailytracker.data.PaymentSpotter.load(spottedContext)
+        }
+    }
+    val spotted by com.allenpeter.dailytracker.data.PaymentSpotter.items.collectAsStateWithLifecycle()
 
     fun deleteWithUndo(tx: TxEntity) {
         vm.delete(tx)
@@ -124,6 +132,9 @@ fun DaybookScreen(
                 selectedIndex = PeriodTabs.indexOf(state.period).let { if (it < 0) 1 else it },
                 onSelect = { vm.setPeriod(PeriodTabs[it]) },
             )
+        }
+        if (spotted.isNotEmpty()) {
+            item(key = "review") { PaymentsReviewCard(spotted, state.currencyCode) }
         }
         item(key = "balance") { BalanceCard(state) }
         if (state.totals.totalCents > 0) {

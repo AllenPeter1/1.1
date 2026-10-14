@@ -48,6 +48,8 @@ sealed interface ShortcutAction {
     data object ADD_TASK : ShortcutAction
     /** Open the voice assistant straight away. */
     data object VOICE : ShortcutAction
+    /** Open the Daybook (e.g. from a "Payment spotted" notification). */
+    data object OPEN_DAYBOOK : ShortcutAction
     /** Open an existing entry (e.g. one added from an SMS) for editing. */
     data class OpenEntry(val id: Long) : ShortcutAction
     /** Text shared from another app (a bank SMS, a note …) to turn into a task or entry. */
