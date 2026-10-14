@@ -44,6 +44,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -170,13 +171,15 @@ fun EntryScreen(onDone: () -> Unit) {
         ) {
             Spacer(Modifier.height(2.dp))
             AmountDisplay(state, accent)
-            // Money kept in more than one currency (AED here, INR at home): pick this entry's.
-            val ctxForCurrencies = androidx.compose.ui.platform.LocalContext.current
+            // Paid in another currency (₹100 on an AED app): type it in that currency — Daysum converts it
+            // to the main one at the exchange rate, so there's still one simple book.
+            val fxContext = androidx.compose.ui.platform.LocalContext.current
             val currencies = remember(state.currencyCode) {
-                com.allenpeter.dailytracker.data.MyCurrencies.all(ctxForCurrencies, state.currencyCode)
-                    .let { list -> val ec = state.entryCurrency; if (ec != null && ec !in list) list + ec else list }
+                com.allenpeter.dailytracker.data.MyCurrencies.all(fxContext, state.currencyCode)
             }
-            if (currencies.size > 1 && state.category != com.allenpeter.dailytracker.domain.Categories.TRANSFER) {
+            var fxVersion by remember { mutableStateOf(0) }
+            var editRate by remember { mutableStateOf(false) }
+            if (currencies.size > 1) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -184,18 +187,56 @@ fun EntryScreen(onDone: () -> Unit) {
                     currencies.forEach { code ->
                         androidx.compose.material3.FilterChip(
                             selected = state.shownCurrency == code,
-                            onClick = { vm.onCurrency(code) },
+                            onClick = {
+                                vm.onCurrency(code, com.allenpeter.dailytracker.data.FxStore.rate(fxContext, code, state.currencyCode)?.value)
+                            },
                             label = { Text(code, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
                         )
                     }
                 }
             }
+            val typedIn = state.entryCurrency
+            if (typedIn != null) {
+                val sure = remember(typedIn, fxVersion) {
+                    com.allenpeter.dailytracker.data.FxStore.rate(fxContext, typedIn, state.currencyCode)?.sure == true
+                }
+                val rate = state.entryRate
+                Text(
+                    if (rate == null) "Tap to set the exchange rate for $typedIn"
+                    else "= " + Money.format(com.allenpeter.dailytracker.domain.FxRates.convert(state.amount.cents, rate), state.currencyCode) +
+                        "  ·  1 $typedIn = ${Money.symbol(state.currencyCode)}${com.allenpeter.dailytracker.domain.FxRates.rateText(rate)}" +
+                        (if (sure) "" else " (estimate)") + "  ·  Change",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClickLabel = "Change exchange rate") { editRate = true }
+                        .padding(vertical = 6.dp),
+                )
+                if (editRate) {
+                    com.allenpeter.dailytracker.ui.components.RateDialog(
+                        from = typedIn,
+                        to = state.currencyCode,
+                        initial = rate ?: java.math.BigDecimal.ONE,
+                        sure = sure,
+                        foreignCents = state.amount.cents.takeIf { it > 0 },
+                        onDismiss = { editRate = false },
+                        onSave = {
+                            com.allenpeter.dailytracker.data.FxStore.set(fxContext, typedIn, state.currencyCode, it)
+                            vm.onCurrency(typedIn, it)
+                            fxVersion++
+                            editRate = false
+                        },
+                    )
+                }
+            }
             // Paid in another currency (from a bank alert): one tap converts it with a rate the user can set.
             val foreign = remember(state.note, state.currencyCode) {
-                com.allenpeter.dailytracker.domain.FxRates.foreignInNote(state.note, state.shownCurrency)
+                com.allenpeter.dailytracker.domain.FxRates.foreignInNote(state.note, state.currencyCode)
             }
-            val fxContext = androidx.compose.ui.platform.LocalContext.current
-            if (foreign != null && !state.loading) {
+            if (foreign != null && typedIn == null && !state.loading) {
                 com.allenpeter.dailytracker.ui.components.ForeignAmountCard(
                     from = foreign.first,
                     foreignCents = foreign.second,

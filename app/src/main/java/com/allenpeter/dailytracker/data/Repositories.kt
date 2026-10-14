@@ -378,6 +378,25 @@ class TrackerRepository(
         txs.observeByCurrency(range.first, range.last)
     suspend fun otherCurrencies(): List<String> = txs.otherCurrencies()
 
+    /**
+     * One book: entries saved in another currency (version 2.3.0 kept them separately) are converted
+     * to the main currency at [rate]; the original amount stays in the note ("INR 100.00 @ 0.0417").
+     */
+    suspend fun convertForeignEntries(rate: (String) -> java.math.BigDecimal?) {
+        txs.foreignEntries().forEach { t ->
+            val code = t.currency ?: return@forEach
+            val r = rate(code) ?: return@forEach
+            val original = "$code ${com.allenpeter.dailytracker.domain.Money.plain(t.amountCents)} @ ${com.allenpeter.dailytracker.domain.FxRates.rateText(r)}"
+            txs.upsert(
+                t.copy(
+                    amountCents = com.allenpeter.dailytracker.domain.FxRates.convert(t.amountCents, r),
+                    note = listOf(t.note.trim(), original).filter { it.isNotBlank() }.joinToString(" · "),
+                    currency = null,
+                ),
+            )
+        }
+    }
+
     /** The last transfer half removed along with its partner, so Undo brings both back. */
     private var lastPartner: TxEntity? = null
 

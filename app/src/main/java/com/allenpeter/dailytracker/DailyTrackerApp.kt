@@ -112,6 +112,13 @@ class DailyTrackerApp : Application() {
         val c = container
         c.appScope.launch {
             runCatching { c.rearmEverything() }
+            // One book in the main currency: fold in any entries kept in another currency.
+            runCatching {
+                val main = c.settingsRepository.current().currencyCode
+                c.repository.convertForeignEntries { code ->
+                    com.allenpeter.dailytracker.data.FxStore.rate(this@DailyTrackerApp, code, main)?.value
+                }
+            }
             runCatching {
                 val s = c.settingsRepository.current()
                 c.autoBackup.schedule(s.backupFrequency, s.backupUri != null, replace = false)

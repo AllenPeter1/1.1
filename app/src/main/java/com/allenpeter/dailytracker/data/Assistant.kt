@@ -70,9 +70,7 @@ class Assistant(
                 // Paid in another currency: convert with the remembered (or estimated) rate.
                 // `context` here is the follow-up question; the Android context is this.context.
                 val android = this.context
-                val ownOther = sms.currency != null && sms.currency != currency && android != null &&
-                    sms.currency in MyCurrencies.extras(android)
-                val foreign = sms.currency != null && sms.currency != currency && !ownOther
+                val foreign = sms.currency != null && sms.currency != currency
                 val rate = if (foreign && android != null) FxStore.rate(android, sms.currency!!, currency) else null
                 val cents = rate?.let { com.allenpeter.dailytracker.domain.FxRates.convert(sms.amountCents, it.value) } ?: sms.amountCents
                 val original = if (foreign) "${sms.currency} ${Money.plain(sms.amountCents)}" +
@@ -83,7 +81,6 @@ class Assistant(
                     category = sms.category,
                     epochDay = today.toEpochDay(),
                     note = listOfNotNull(sms.merchant, original).joinToString(" · "),
-                    currency = if (ownOther) sms.currency else null,
                     payment = sms.payment.name,
                     source = SmsCapture.SOURCE_SMS,
                     externalId = BankSms.fingerprint(null, heard, 0),
@@ -93,7 +90,7 @@ class Assistant(
                 val what = if (sms.type == TxType.INCOME) "income" else "expense"
                 return AssistantReply(
                     heard = heard,
-                    reply = "Added $what ${if (ownOther) Money.format(cents, sms.currency!!) else money(cents)}" + (sms.merchant?.let { " · $it" } ?: "") + " · ${short(sms.type, sms.category)}" +
+                    reply = "Added $what ${money(cents)}" + (sms.merchant?.let { " · $it" } ?: "") + " · ${short(sms.type, sms.category)}" +
                         when {
                             original == null -> ""
                             rate == null -> "\nPaid $original — tap Edit to set the exchange rate."

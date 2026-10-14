@@ -195,6 +195,7 @@ object Notifications {
             .setAutoCancel(true)
             .setContentIntent(open)
             .addAction(0, "Add to Daybook", act(com.allenpeter.dailytracker.data.PaymentActionReceiver.ACTION_ADD, 1))
+            .addAction(0, "Edit", open)
             .addAction(0, "Ignore", act(com.allenpeter.dailytracker.data.PaymentActionReceiver.ACTION_IGNORE, 2))
         notify(context, id, builder)
     }

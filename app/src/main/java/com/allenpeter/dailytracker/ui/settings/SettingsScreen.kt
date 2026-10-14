@@ -254,13 +254,29 @@ fun SettingsScreen() {
         SettingsCard(padded = false) {
             SettingRow(Icons.Rounded.CurrencyExchange, "Currency", currencyLabel(s.currencyCode)) { dialog = SettingsDialog.CURRENCY }
             // Money kept in other currencies too (an INR account in India next to AED in Dubai).
+            // Off by default: everything simply in the main currency. Yes = amounts can be entered in
+            // other currencies too, converted to the main one at the user's rate.
+            val fxOn = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.MyCurrencies.enabled(context) }
             val extras = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.MyCurrencies.extras(context) }
-            SettingRow(
+            SwitchRow(
                 Icons.Rounded.CurrencyExchange,
-                "Other currencies",
-                if (extras.isEmpty()) "Add one if you also keep money in another country — e.g. INR"
-                else extras.joinToString(" · ") + " — shown separately in Daybook",
-            ) { dialog = SettingsDialog.OTHER_CURRENCIES }
+                "Use other currencies",
+                if (fxOn) "Yes — enter amounts in other currencies, converted to ${s.currencyCode}"
+                else "No — everything in ${s.currencyCode}",
+                checked = fxOn,
+                onCheckedChange = { on ->
+                    com.allenpeter.dailytracker.data.MyCurrencies.setEnabled(context, on)
+                    payVersion++
+                    if (on && com.allenpeter.dailytracker.data.MyCurrencies.extras(context).isEmpty()) dialog = SettingsDialog.OTHER_CURRENCIES
+                },
+            )
+            if (fxOn) {
+                SettingRow(
+                    Icons.Rounded.CurrencyExchange,
+                    "Other currencies",
+                    if (extras.isEmpty()) "Add one — e.g. INR" else extras.joinToString(" · ") + " — converted to ${s.currencyCode} at your rate",
+                ) { dialog = SettingsDialog.OTHER_CURRENCIES }
+            }
         }
 
         // ---- Smart features (always on; only SMS needs a one-time permission) ----
@@ -724,8 +740,9 @@ fun SettingsScreen() {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            "For money you keep in another currency — like an account back home. Entries in it stay in that " +
-                                "currency, Daybook shows its money in and out separately, and you can record transfers between them.",
+                            "Currencies you sometimes pay or get paid in — like INR back home. When adding an entry, tap the " +
+                                "currency and type the amount as it was; Daysum converts it to ${cur.currencyCode} at the exchange rate " +
+                                "(you can change it) and keeps the original in the note. Everything stays in one simple book.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

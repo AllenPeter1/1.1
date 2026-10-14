@@ -137,9 +137,6 @@ fun DaybookScreen(
             item(key = "review") { PaymentsReviewCard(spotted, state.currencyCode) }
         }
         item(key = "balance") { BalanceCard(state) }
-        if (state.byCurrency.isNotEmpty()) {
-            item(key = "currencies") { CurrenciesCard(state.byCurrency, state.currencyCode, state.period.label) }
-        }
         if (state.totals.totalCents > 0) {
             item(key = "split") { MoneySplitCard(state) }
         }
@@ -249,7 +246,7 @@ private fun BalanceCard(state: DaybookUiState) {
             .background(c.hero)
             .padding(20.dp),
     ) {
-        Text("Balance · ${state.period.label.lowercase()}" + if (state.byCurrency.isNotEmpty()) " · ${state.currencyCode}" else "", style = MaterialTheme.typography.labelLarge, color = c.onHeroMuted)
+        Text("Balance · ${state.period.label.lowercase()}", style = MaterialTheme.typography.labelLarge, color = c.onHeroMuted)
         val net = state.totals.netCents
         Text(
             (if (net < 0) "−" else "") + Money.format(kotlin.math.abs(net), state.currencyCode),

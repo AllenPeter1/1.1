@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -125,22 +126,28 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
-                    if (PaymentSpotter.isForeign(p, currency, context)) {
-                        val rate = remember(p.id, fxVersion) { com.allenpeter.dailytracker.data.FxStore.rate(context, p.currency!!, currency) }
-                        Text(
+                    // Edit the amount, the currency the bank used, or the exchange rate — before adding.
+                    val foreignRow = PaymentSpotter.isForeign(p, currency, context)
+                    val rate = remember(p.id, p.currency, fxVersion) {
+                        if (foreignRow) com.allenpeter.dailytracker.data.FxStore.rate(context, p.currency!!, currency) else null
+                    }
+                    Text(
+                        if (foreignRow) {
                             PaymentSpotter.originalText(p) + " · " +
                                 (rate?.let { "1 ${p.currency} = ${com.allenpeter.dailytracker.domain.Money.symbol(currency)}" + com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) + if (it.sure) "" else " (estimate)" } ?: "set rate") +
-                                " · Change",
-                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(onClickLabel = "Change exchange rate") { rateFor = p }
-                                .padding(vertical = 2.dp),
-                        )
-                    }
+                                " · Edit"
+                        } else {
+                            "Edit amount or currency"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClickLabel = "Edit amount, currency or rate") { rateFor = p }
+                            .padding(vertical = 2.dp),
+                    )
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -196,19 +203,128 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
         }
     }
     rateFor?.let { p ->
-        val from = p.currency ?: return@let
-        val r = com.allenpeter.dailytracker.data.FxStore.rate(context, from, currency)
-        com.allenpeter.dailytracker.ui.components.RateDialog(
-            from = from,
-            to = currency,
-            initial = r?.value ?: java.math.BigDecimal.ONE,
-            sure = r?.sure == true,
-            foreignCents = p.amountCents,
+        PendingEditDialog(
+            p = p,
+            mainCurrency = currency,
             onDismiss = { rateFor = null },
-            onSave = {
-                com.allenpeter.dailytracker.data.FxStore.set(context, from, currency, it)
+            onSave = { updated ->
+                PaymentSpotter.update(context, updated)
                 fxVersion++
                 rateFor = null
+            },
+        )
+    }
+}
+
+
+/**
+ * Fix a spotted payment before adding it: the amount, the currency the bank wrote it in (Daysum may
+ * have guessed wrong, or the SMS named none), and — for another currency — the exchange rate.
+ */
+@Composable
+private fun PendingEditDialog(
+    p: PaymentSpotter.Pending,
+    mainCurrency: String,
+    onDismiss: () -> Unit,
+    onSave: (PaymentSpotter.Pending) -> Unit,
+) {
+    val context = LocalContext.current
+    var amountText by remember { mutableStateOf(com.allenpeter.dailytracker.domain.Money.plain(p.amountCents)) }
+    var code by remember { mutableStateOf(p.currency ?: mainCurrency) }
+    var rateText by remember {
+        mutableStateOf(
+            com.allenpeter.dailytracker.data.FxStore.rate(context, code, mainCurrency)?.let { com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) } ?: "",
+        )
+    }
+    var picking by remember { mutableStateOf(false) }
+    val choices = remember(code) {
+        (com.allenpeter.dailytracker.data.MyCurrencies.all(context, mainCurrency) + listOfNotNull(p.currency, code)).distinct()
+    }
+    val cents = runCatching {
+        java.math.BigDecimal(amountText.trim().replace(",", "")).setScale(2, java.math.RoundingMode.HALF_UP).unscaledValue().longValueExact()
+    }.getOrNull()?.takeIf { it > 0 }
+    val foreign = code != mainCurrency
+    val rate = if (foreign) com.allenpeter.dailytracker.domain.FxRates.parseRate(rateText) else java.math.BigDecimal.ONE
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Edit payment") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Amount and currency as in the message", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                androidx.compose.material3.OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { v -> amountText = v.filter { it.isDigit() || it == '.' || it == ',' }.take(14) },
+                    singleLine = true,
+                    suffix = { Text(code) },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    choices.forEach { c ->
+                        androidx.compose.material3.FilterChip(
+                            selected = code == c,
+                            onClick = {
+                                code = c
+                                rateText = com.allenpeter.dailytracker.data.FxStore.rate(context, c, mainCurrency)
+                                    ?.let { com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) } ?: ""
+                            },
+                            label = { Text(c, fontWeight = FontWeight.SemiBold) },
+                        )
+                    }
+                    if (com.allenpeter.dailytracker.data.MyCurrencies.enabled(context)) {
+                        androidx.compose.material3.TextButton(onClick = { picking = true }) { Text("Other…") }
+                    }
+                }
+                if (foreign) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("1 $code =", style = MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.width(8.dp))
+                        androidx.compose.material3.OutlinedTextField(
+                            value = rateText,
+                            onValueChange = { v -> rateText = v.filter { it.isDigit() || it == '.' }.take(12) },
+                            singleLine = true,
+                            suffix = { Text(mainCurrency) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    if (cents != null && rate != null) {
+                        Text(
+                            "Will be added as " + com.allenpeter.dailytracker.domain.Money.format(com.allenpeter.dailytracker.domain.FxRates.convert(cents, rate), mainCurrency),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                enabled = cents != null && rate != null,
+                onClick = {
+                    val c = cents ?: return@TextButton
+                    if (foreign && rate != null) com.allenpeter.dailytracker.data.FxStore.set(context, code, mainCurrency, rate)
+                    onSave(p.copy(amountCents = c, currency = code.takeIf { it != mainCurrency }))
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+    if (picking) {
+        com.allenpeter.dailytracker.ui.settings.CurrencyDialog(
+            current = code,
+            title = "Currency in the message",
+            hint = "Pick the currency the bank wrote the amount in.",
+            onDismiss = { picking = false },
+            onPick = { c ->
+                code = c
+                rateText = com.allenpeter.dailytracker.data.FxStore.rate(context, c, mainCurrency)
+                    ?.let { com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) } ?: ""
+                picking = false
             },
         )
     }

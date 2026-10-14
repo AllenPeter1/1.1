@@ -148,6 +148,15 @@ object PaymentSpotter {
         return added
     }
 
+    /** The user corrected a spotted payment (amount, or the currency the bank wrote it in). */
+    fun update(context: Context, p: Pending) {
+        load(context)
+        synchronized(lock) {
+            _items.value = _items.value.map { if (it.id == p.id) p else it }
+            save(context)
+        }
+    }
+
     fun dismiss(context: Context, ids: Collection<String>) {
         load(context)
         ids.forEach { Notifications.cancel(context, notificationId(it)) }
@@ -174,13 +183,13 @@ object PaymentSpotter {
 
     /** "AED 45.00 · Lulu Hypermarket" — shared by the notification and the Daybook card. */
     /** Paid in a currency that isn't one of the user's own — so it is converted to the main one. */
-    fun isForeign(p: Pending, appCurrency: String, context: Context? = null) =
-        p.currency != null && p.currency != appCurrency && (context == null || p.currency !in MyCurrencies.extras(context))
+    @Suppress("UNUSED_PARAMETER")
+    fun isForeign(p: Pending, appCurrency: String, context: Context? = null) = p.currency != null && p.currency != appCurrency
 
     /** "−₹2,200.00" — converted when the payment was in another currency (and a rate is known). */
     fun amountText(context: Context, p: Pending, appCurrency: String): String {
         val sign = if (p.type == TxType.INCOME) "+" else "−"
-        if (!isForeign(p, appCurrency, context)) return sign + Money.format(p.amountCents, p.currency ?: appCurrency)
+        if (!isForeign(p, appCurrency, context)) return sign + Money.format(p.amountCents, appCurrency)
         val rate = FxStore.rate(context, p.currency!!, appCurrency)
             ?: return sign + "${p.currency} ${Money.plain(p.amountCents)}"
         return sign + Money.format(com.allenpeter.dailytracker.domain.FxRates.convert(p.amountCents, rate.value), appCurrency)

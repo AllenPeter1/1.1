@@ -41,9 +41,7 @@ class SmsCapture(
     /** Builds the entry for a parsed SMS. Foreign-currency amounts keep their currency in the note. */
     suspend fun toEntity(parsed: SmsTx, externalId: String, sentAt: Long, source: String = SOURCE_SMS): TxEntity {
         val appCurrency = settingsRepository.current().currencyCode
-        // An alert from the user's other account (INR in India on an AED app) stays in that currency.
-        val ownOther = parsed.currency != null && parsed.currency != appCurrency && parsed.currency in MyCurrencies.extras(context)
-        val foreign = parsed.currency != null && parsed.currency != appCurrency && !ownOther
+        val foreign = parsed.currency != null && parsed.currency != appCurrency
         // Paid in another currency (USD 25.00 on an INR app): convert with the user's rate, or the
         // built-in one, and keep the original amount and rate in the note ("USD 25.00 @ 88").
         val rate = if (foreign) FxStore.rate(context, parsed.currency!!, appCurrency) else null
@@ -56,7 +54,6 @@ class SmsCapture(
         return TxEntity(
             type = parsed.type.name,
             amountCents = amountCents,
-            currency = if (ownOther) parsed.currency else null,
             // A shop the user already re-categorised (e.g. ENOC → Transport) keeps that category.
             category = com.allenpeter.dailytracker.domain.LearnedCategories.lookup(settingsRepository.current().learnedCategories, note)
                 ?.takeIf { c -> com.allenpeter.dailytracker.domain.Categories.forType(parsed.type).any { it.name == c } }

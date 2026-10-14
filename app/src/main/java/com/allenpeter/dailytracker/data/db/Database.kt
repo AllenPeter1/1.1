@@ -208,6 +208,10 @@ interface TxDao {
     @Query("SELECT * FROM transactions WHERE externalId = :externalId LIMIT 1")
     suspend fun byExternal(externalId: String): TxEntity?
 
+    /** Entries still kept in another currency (from version 2.3.0), to fold into the main one. */
+    @Query("SELECT * FROM transactions WHERE currency IS NOT NULL")
+    suspend fun foreignEntries(): List<TxEntity>
+
     /** Currencies used on entries besides the main one. */
     @Query("SELECT DISTINCT currency FROM transactions WHERE currency IS NOT NULL")
     suspend fun otherCurrencies(): List<String>

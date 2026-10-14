@@ -92,7 +92,6 @@ import com.allenpeter.dailytracker.ui.assistant.AssistantViewModel
 import com.allenpeter.dailytracker.ui.assistant.LocalAssistant
 import com.allenpeter.dailytracker.ui.assistant.rememberSpeechInput
 import androidx.compose.material.icons.rounded.ContentPaste
-import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -167,7 +166,6 @@ fun AppRoot(
     val showBottomBar = currentRoute in tabRoutes
     var focusTaskField by rememberSaveable { mutableStateOf(false) }
     var showChooser by rememberSaveable { mutableStateOf(false) }
-    var showTransfer by rememberSaveable { mutableStateOf(false) }
     /** Non-null while the "new task" sheet is open; the day it defaults to. */
     var newTaskDay by rememberSaveable { mutableStateOf<Long?>(null) }
     /** The day selected on the Calendar, so + on that screen adds to that day. */
@@ -392,30 +390,11 @@ fun AppRoot(
                     showChooser = false
                     pasteSms()
                 },
-                onTransfer = {
-                    showChooser = false
-                    showTransfer = true
-                },
+
                 onMoney = { type ->
                     showChooser = false
                     val day = targetDay().let { if (it.isAfter(LocalDate.now())) LocalDate.now() else it }
                     navController.navigate(Routes.newEntry(day, type))
-                },
-            )
-        }
-
-        val mainCurrencyFlow = remember {
-            (context.applicationContext as com.allenpeter.dailytracker.DailyTrackerApp).container.settingsRepository.settings
-                .let { f -> kotlinx.coroutines.flow.flow { f.collect { emit(it.currencyCode) } } }
-        }
-        val mainCurrency by mainCurrencyFlow.collectAsState(initial = null)
-        if (showTransfer && mainCurrency != null) {
-            com.allenpeter.dailytracker.ui.daybook.TransferSheet(
-                mainCurrency = mainCurrency!!,
-                onDismiss = { showTransfer = false },
-                onSaved = { msg ->
-                    showTransfer = false
-                    messenger.show(msg)
                 },
             )
         }
@@ -642,7 +621,6 @@ private fun AddChooser(
     onTask: () -> Unit,
     onMoney: (TxType) -> Unit,
     onPasteSms: () -> Unit,
-    onTransfer: () -> Unit,
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val c = Tracker.colors
@@ -686,16 +664,6 @@ private fun AddChooser(
                     compact = true,
                 )
             }
-            // Sent money home (AED → INR) or between any two of your currencies.
-            ChoiceCard(
-                icon = Icons.Rounded.SwapHoriz,
-                title = "Transfer",
-                subtitle = "Money sent between your currencies — e.g. AED → INR",
-                tint = MaterialTheme.colorScheme.primary,
-                soft = MaterialTheme.colorScheme.secondaryContainer,
-                onClick = onTransfer,
-                compact = true,
-            )
             // Copied a bank / card / UPI SMS? One tap turns it into an entry — no SMS permission needed.
             ChoiceCard(
                 icon = Icons.Rounded.ContentPaste,
