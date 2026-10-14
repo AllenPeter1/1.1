@@ -81,6 +81,13 @@ fun CalendarScreen(
     LaunchedEffect(state.selected) { onSelectedDay(state.selected) }
     val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
     val events by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.selected, calendar)
+    // Days with calendar events get a dot on the month grid too.
+    val calContext = androidx.compose.ui.platform.LocalContext.current
+    val eventDays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), state.month, calendar.allowed, calendar.version) {
+        value = if (!calendar.allowed) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.allenpeter.dailytracker.data.PhoneCalendar.eventDays(calContext, state.month.atDay(1), state.month.atEndOfMonth())
+        }
+    }
 
     fun deleteWithUndo(task: TaskEntity) {
         vm.delete(task)
@@ -109,7 +116,7 @@ fun CalendarScreen(
                 month = state.month,
                 today = state.today,
                 selected = state.selected,
-                busy = state.busyDays,
+                busy = state.busyDays + eventDays,
                 onSelect = vm::select,
                 onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
             )

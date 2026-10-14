@@ -55,6 +55,12 @@ fun rememberPhoneCalendar(): PhoneCalendarAccess {
     var allowed by remember { mutableStateOf(PhoneCalendar.canRead(context)) }
     var dismissed by remember { mutableStateOf(PhoneCalendar.dismissed(context)) }
     var version by remember { mutableIntStateOf(0) }
+    // Coming back to the app (e.g. after adding a meeting in Google Calendar): read the calendar again.
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        allowed = PhoneCalendar.canRead(context)
+        version++
+        onPauseOrDispose { }
+    }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
         version++

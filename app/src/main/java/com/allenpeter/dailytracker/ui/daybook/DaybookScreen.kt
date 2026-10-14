@@ -132,12 +132,6 @@ fun DaybookScreen(
         item(key = "budget") {
             BudgetCard(state.insight, state.currencyCode, onEdit = { editBudget = true })
         }
-        item(key = "catBudgets") {
-            CategoryBudgetsCard(state.categoryBudgets, state.currencyCode, onSet = { cat, cents ->
-                vm.setCategoryBudget(cat, cents)
-                messenger.show(if (cents > 0) "Budget saved" else "Budget removed")
-            })
-        }
         item(key = "goals") {
             GoalsCard(
                 goals = state.goals,

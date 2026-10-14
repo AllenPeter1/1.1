@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -204,38 +205,58 @@ fun AlertIsland(
                     },
             )
         }
+        // Where the front camera is: most phones have a punch-hole in the middle of the top edge.
+        // The island wraps around it (like iPhone's), so nothing we show is ever hidden behind it.
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        var hole by remember { androidx.compose.runtime.mutableStateOf<CameraHole?>(null) }
+        androidx.compose.runtime.LaunchedEffect(view) { hole = cameraHole(view, density) }
+        val centredHole = hole?.takeIf { it.centred }
+        val islandTop = centredHole?.let { (it.centerY - 18.dp).coerceAtLeast(4.dp) } ?: 8.dp
+        // Nudge the compact pill so its middle sits exactly over the camera.
+        val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+        val holeShift = centredHole?.let { it.centerX - screenWidth / 2 } ?: 0.dp
+        // One black island that morphs: a small pill near the top, which grows smoothly into the
+        // panel when tapped and shrinks back — the way iPhone and OnePlus islands behave.
+        val open = mode == IslandMode.OPEN
+        val radius by androidx.compose.animation.core.animateDpAsState(
+            if (open) 36.dp else 20.dp,
+            spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+            label = "islandRadius",
+        )
         AnimatedVisibility(
-            visible = mode != IslandMode.HIDDEN,
-            enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.4f, transformOrigin = TransformOrigin(0.5f, 0f)) + fadeIn(),
-            exit = scaleOut(tween(180), targetScale = 0.4f, transformOrigin = TransformOrigin(0.5f, 0f)) + fadeOut(tween(180)),
-            modifier = Modifier.align(Alignment.TopCenter),
+            visible = showing,
+            enter = scaleIn(spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.35f, transformOrigin = TransformOrigin(0.5f, 0.5f)) + fadeIn(tween(120)),
+            exit = scaleOut(tween(200), targetScale = 0.35f, transformOrigin = TransformOrigin(0.5f, 0.5f)) + fadeOut(tween(160)),
+            modifier = Modifier.align(Alignment.TopCenter).padding(top = islandTop, start = 10.dp, end = 10.dp),
         ) {
-            AnimatedContent(
-                targetState = mode == IslandMode.OPEN,
-                transitionSpec = {
-                    (
-                        fadeIn(tween(240, delayMillis = 80)) +
-                            scaleIn(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.6f, transformOrigin = TransformOrigin(0.5f, 0f))
-                        ).togetherWith(fadeOut(tween(90)) + scaleOut(tween(120), targetScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 0f)))
-                },
-                contentAlignment = Alignment.TopCenter,
-                label = "island",
-            ) { open ->
-                if (open) {
-                    Expanded(
-                        alerts = alerts,
-                        today = today,
-                        onClose = { onMode(IslandMode.HIDDEN) },
-                        onToggle = {
-                            haptic.success()
-                            onToggle(it)
-                        },
-                        onOpen = onOpen,
-                    )
-                } else {
-                    Pill(alerts) {
-                        haptic.click()
-                        onMode(IslandMode.OPEN)
+            Box(Modifier.offset(x = if (open) 0.dp else holeShift).clip(RoundedCornerShape(radius)).background(IslandBlack)) {
+                AnimatedContent(
+                    targetState = open,
+                    transitionSpec = {
+                        (fadeIn(tween(200, delayMillis = 120)) togetherWith fadeOut(tween(80)))
+                            .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow) })
+                    },
+                    contentAlignment = Alignment.TopCenter,
+                    label = "island",
+                ) { isOpen ->
+                    if (isOpen) {
+                        Expanded(
+                            alerts = alerts,
+                            today = today,
+                            // Keep the panel's text below the camera; the camera sits inside the black top.
+                            topClear = centredHole?.let { (it.bottom - islandTop - 10.dp).coerceAtLeast(0.dp) } ?: 0.dp,
+                            onClose = { onMode(IslandMode.HIDDEN) },
+                            onToggle = {
+                                haptic.success()
+                                onToggle(it)
+                            },
+                            onOpen = onOpen,
+                        )
+                    } else {
+                        Pill(alerts, gap = centredHole?.let { it.width + 22.dp } ?: 28.dp) {
+                            haptic.click()
+                            onMode(IslandMode.OPEN)
+                        }
                     }
                 }
             }
@@ -243,46 +264,87 @@ fun AlertIsland(
     }
 }
 
-/** The compact pill sits up in the status bar, centred like the phone's own camera island. */
+/**
+ * The compact pill, centred on the camera like a real island: the bell and count on the left, the
+ * label on the right, and the middle kept clear so a punch-hole camera never covers any text.
+ */
 @Composable
-private fun Pill(alerts: List<TaskAlert>, onClick: () -> Unit) {
+private fun Pill(alerts: List<TaskAlert>, gap: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val overdue = alerts.count { it.overdue }
     val reminders = alerts.size - overdue
     val accent = if (overdue > 0) Overdue else Reminder
     val pulse = rememberInfiniteTransition(label = "pulse")
     val dot by pulse.animateFloat(0.7f, 1.3f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
     val shape = RoundedCornerShape(50)
+    val side = 92.dp
     Row(
         Modifier
-            .padding(top = 6.dp)
             .height(36.dp)
-            .widthIn(min = 190.dp)
-            .shadow(14.dp, shape, ambientColor = accent, spotColor = accent)
             .clip(shape)
-            .background(IslandBlack)
             .clickable(onClickLabel = "Show overdue tasks and reminders", onClick = onClick)
-            .padding(start = 6.dp, end = 14.dp),
+            .semantics {
+                contentDescription = listOfNotNull(
+                    overdue.takeIf { it > 0 }?.let { "$it overdue" },
+                    reminders.takeIf { it > 0 }?.let { "$it reminders" },
+                ).joinToString(", ")
+            },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
     ) {
-        Box(
-            Modifier.size(24.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+        // Left: bell + how many.
+        Row(Modifier.width(side).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(24.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+            }
+            Spacer(Modifier.width(6.dp))
+            Text("${alerts.size}", color = IslandText, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
         }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            listOfNotNull(
-                overdue.takeIf { it > 0 }?.let { "$it overdue" },
-                reminders.takeIf { it > 0 }?.let { if (it == 1) "1 reminder" else "$it reminders" },
-            ).joinToString(" · ").ifEmpty { "All caught up" },
-            color = IslandText,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
+        // Middle: clear, for the camera.
+        Spacer(Modifier.width(gap))
+        // Right: what they are.
+        Row(Modifier.width(side).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+            Text(
+                when {
+                    overdue > 0 -> "overdue"
+                    alerts.size == 1 -> "reminder"
+                    alerts.isNotEmpty() -> "reminders"
+                    else -> "all clear"
+                },
+                color = IslandText,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(7.dp).scale(dot).clip(CircleShape).background(accent))
+        }
+    }
+}
+
+/** The front camera's punch-hole at the top of the screen, in dp from the top-left corner. */
+private data class CameraHole(
+    val centerX: androidx.compose.ui.unit.Dp,
+    val centerY: androidx.compose.ui.unit.Dp,
+    val width: androidx.compose.ui.unit.Dp,
+    val bottom: androidx.compose.ui.unit.Dp,
+    /** Roughly in the middle of the screen (where the island sits). */
+    val centred: Boolean,
+)
+
+private fun cameraHole(view: android.view.View, density: androidx.compose.ui.unit.Density): CameraHole? {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return null
+    val cutout = view.rootWindowInsets?.displayCutout ?: return null
+    val r = cutout.boundingRects.filter { it.top <= 4 && it.height() > 0 }.minByOrNull { it.top } ?: return null
+    val screen = view.rootView.width.takeIf { it > 0 } ?: return null
+    return with(density) {
+        CameraHole(
+            centerX = r.exactCenterX().toDp(),
+            centerY = r.exactCenterY().toDp(),
+            width = r.width().toDp(),
+            bottom = r.bottom.toDp(),
+            centred = kotlin.math.abs(r.exactCenterX() - screen / 2f) < screen * 0.12f && r.width() < screen / 3,
         )
-        Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(7.dp).scale(dot).clip(CircleShape).background(accent))
     }
 }
 
@@ -294,6 +356,7 @@ private fun Pill(alerts: List<TaskAlert>, onClick: () -> Unit) {
 private fun Expanded(
     alerts: List<TaskAlert>,
     today: LocalDate,
+    topClear: androidx.compose.ui.unit.Dp = 0.dp,
     onClose: () -> Unit,
     onToggle: (TaskEntity) -> Unit,
     onOpen: (TaskEntity) -> Unit,
@@ -316,22 +379,19 @@ private fun Expanded(
 
     Column(
         Modifier
-            .padding(top = 6.dp, start = 10.dp, end = 10.dp)
             .fillMaxWidth()
-            .shadow(28.dp, shape, ambientColor = tone, spotColor = tone)
-            .clip(shape)
             .drawBehind {
-                drawRect(Brush.linearGradient(listOf(base, baseDeep), start = Offset.Zero, end = Offset(size.width, size.height)))
+                // Black like the island itself, with soft drifting light in the app's and the alert's colour.
+                drawRect(Brush.linearGradient(listOf(IslandBlack, baseDeep), start = Offset.Zero, end = Offset(size.width, size.height)))
                 // Two soft lights drifting in opposite directions — the "ambient light" glow.
                 val r1 = size.width * 0.75f
                 val c1 = Offset(size.width * (0.1f + 0.5f * t), size.height * 0.05f)
-                drawCircle(Brush.radialGradient(listOf(tone.copy(alpha = 0.75f), Color.Transparent), center = c1, radius = r1), r1, c1)
+                drawCircle(Brush.radialGradient(listOf(tone.copy(alpha = 0.45f), Color.Transparent), center = c1, radius = r1), r1, c1)
                 val r2 = size.width * 0.6f
                 val c2 = Offset(size.width * (0.95f - 0.4f * t), size.height * 0.95f)
-                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.38f), Color.Transparent), center = c2, radius = r2), r2, c2)
+                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.28f), Color.Transparent), center = c2, radius = r2), r2, c2)
             }
-            .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.04f))), shape)
-            .padding(16.dp),
+            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp, top = 16.dp + topClear),
     ) {
         // Header: an "artwork" tile with the count, like the album cover in a player.
         Row(verticalAlignment = Alignment.CenterVertically) {

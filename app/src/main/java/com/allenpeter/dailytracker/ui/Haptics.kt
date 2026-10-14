@@ -14,7 +14,13 @@ import androidx.compose.ui.platform.LocalContext
  * the faintest system "touch" signal, which many phones mute; these use the vibrator directly.
  * Turned off with Settings → Vibration.
  */
-class Haptics(context: Context) {
+class Haptics(private val context: Context) {
+
+    /** Follows the phone's own "touch vibration" setting (Daysum has no switch of its own any more). */
+    private val enabled: Boolean
+        get() = Companion.enabled && runCatching {
+            android.provider.Settings.System.getInt(context.contentResolver, android.provider.Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+        }.getOrDefault(true)
 
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator

@@ -134,7 +134,7 @@ class SettingsRepository(private val context: Context) {
                 appLock = p[Keys.appLock] ?: false,
                 // People upgrading from 1.0 already have a currency saved: don't show them the welcome.
                 onboarded = p[Keys.onboarded] ?: (p[Keys.currency] != null),
-                haptics = p[Keys.haptics] ?: true,
+                haptics = true, // always on (the Vibration switch was removed)
                 backupUri = p[Keys.backupUri],
                 backupFrequency = BackupFrequency.fromName(p[Keys.backupFrequency]),
                 lastBackupAt = p[Keys.lastBackupAt] ?: 0L,

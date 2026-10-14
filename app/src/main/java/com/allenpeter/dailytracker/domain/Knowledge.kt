@@ -312,8 +312,8 @@ object Knowledge {
         // Money
         t("custom_category", "custom", "Daysum has a fixed set of categories (Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other; and Salary, Freelance, Business, Investment, Gift, Refund for income). Pick the closest one and add a note — notes are searchable."),
         t("category", "category", "Daysum picks the category from your words (\"taxi\" → Transport). If you change it once, Daysum remembers — next time the same word goes to your category. Expenses: Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other."),
-        t("budget_alert", "budget & notification|alert", "Daysum warns you at 80% and again at 100% — for your monthly budget and for each category budget you set in Daybook → Budgets by category."),
-        t("budget", "budget", "Set a monthly budget in Settings → Money → Monthly budget. You can also give single categories their own limit — Daybook → Budgets by category → Add (e.g. Food 1,500). You get alerts at 80% and 100%. Ask me \"budget left?\" any time."),
+        t("budget_alert", "budget & notification|alert", "Daysum warns you at 80% and again at 100% of your monthly budget."),
+        t("budget", "budget", "Set a monthly budget in Settings → Money → Monthly budget. You get alerts at 80% and 100%. Ask me \"budget left?\" any time."),
         t("balance_meaning", "balance", "Balance is everything you received minus everything you spent, for the period selected in Daybook (this month, 7 days, 30 days or all time). Ask me \"what's my balance?\" for the total."),
         t("chart", "chart", "Daybook's trend chart shows six months: the solid line is spending, the dotted line is income, and the dashed line is your average. Tap a month to see what you saved or overspent."),
         t("multi_currency", "currency & multiple", "Daysum uses one currency at a time. For a payment in another currency, log the amount in your main currency and add the original in the note (e.g. \"USD 20\")."),
@@ -336,8 +336,8 @@ object Knowledge {
 
         // Tasks
         t("reminder_problem", "reminder|notification & fail|delay|not|missing|late",
-            "Settings → Reminders → \"Reminders not ringing?\" walks you through it: allow notifications, allow \"Alarms & reminders\", set Daysum's battery to Unrestricted and, on Xiaomi, Oppo, Realme or Vivo phones, allow Auto-start."),
-        t("battery", "battery", "Some phones put apps to sleep to save battery, which delays reminders. Settings → Reminders → \"Reminders not ringing?\" opens the right battery and Auto-start screens for your phone."),
+            "If reminders don't ring: 1) allow notifications for Daysum, 2) in phone Settings → Apps → Daysum allow \"Alarms & reminders\", 3) set Daysum's battery to Unrestricted, and on Xiaomi, Oppo, Realme or Vivo phones allow Auto-start."),
+        t("battery", "battery", "Some phones put apps to sleep to save battery, which delays reminders. In phone Settings → Apps → Daysum → Battery choose Unrestricted, and allow Auto-start if your phone has it."),
         t("exact_alarm", "exact", "\"Alarms & reminders\" lets Daysum ring exactly on time. Settings → Reminders → Ring reminders on time → allow it."),
         t("snooze", "snooze", "When a reminder rings, tap \"Snooze 15 min\" on the notification. Or open the task and pick a new time."),
         t("repeat_task", "repeat", "Say it with a repeat: \"gym every weekday 7am\", \"pay rent every month on the 1st\", \"water plants every Sunday\". Or open a task → Repeat. When you tick it, the next one appears."),
@@ -352,7 +352,6 @@ object Knowledge {
         t("timeline", "timeline", "On Home, under Today, switch from List to Timeline: your timed tasks and calendar meetings in order, with a red \"Now\" line, and everything else under \"Anytime today\"."),
         t("backup_password", "backup & lock|safe", "Settings → Backup → Protect with a password. Your backups are then locked: only someone with the password can restore them. Write it down — if it's forgotten, the backup can't be opened."),
         t("goal_add", "saving & money|take|withdraw", "Daybook → Savings goals → tap \"Add money\" on the goal. Took some out? Use \"Take out\" in the same box. Tap the goal itself to rename it, change the target or delete it."),
-        t("category_budget", "budget & category", "Daybook → Budgets by category → Add, pick a category and set its monthly limit. The bar shows what's left, and you get alerts at 80% and 100%."),
         t("upcoming", "upcoming", "The Upcoming tab lists tasks with a future date, grouped by day — Tomorrow, then the days after."),
         t("history", "history", "Finished tasks go to the Done tab, newest first. Tap one to reopen it."),
         t("undo", "undo", "Right after you tick, delete or add something, tap Undo on the message at the bottom (or in the assistant chat). Deleted items can't be brought back later, so keep backups on."),
@@ -373,7 +372,7 @@ object Knowledge {
         t("color", "color & edit|app|theme|use|pick|choose|enable|change|set", "Settings → Appearance → pick an accent colour: Blue, Green, Orange, Rose or Violet."),
         t("lock", "lock", "Settings → Privacy & extras → App lock asks for your fingerprint or screen lock each time Daysum opens."),
         t("widget", "widget", "Long-press your home screen → Widgets → Daysum, and drag it out. It shows today's tasks and spending."),
-        t("vibration", "vibration", "Settings → Privacy & extras → Vibration turns the short buzz on add, save, tick and delete on or off."),
+        t("vibration", "vibration", "Daysum gives a short buzz when you add, save, tick or delete. It follows your phone's own vibration setting — turn off touch vibration in the phone's Sound & vibration settings to stop it."),
         t("checkin", "checkin", "The daily check-in is an evening nudge to log what you spent. Turn it on and pick the time in Settings → Reminders → Daily check-in."),
         t("weekly", "weeklySummary", "Every Sunday evening Daysum sends a short summary of your week: what you spent, how it compares, and tasks done."),
         t("notifications", "notification & enable|disable|permission|fail", "Daysum needs notification permission for reminders. If Settings shows \"Notifications are off\", tap it to allow, or go to phone Settings → Apps → Daysum → Notifications."),

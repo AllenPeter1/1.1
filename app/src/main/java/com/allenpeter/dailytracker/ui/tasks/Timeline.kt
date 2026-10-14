@@ -1,9 +1,18 @@
 package com.allenpeter.dailytracker.ui.tasks
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -11,17 +20,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.allenpeter.dailytracker.data.PhoneCalendar
 import com.allenpeter.dailytracker.data.db.TaskEntity
 import com.allenpeter.dailytracker.ui.components.PhoneEventRow
 import com.allenpeter.dailytracker.ui.theme.Tracker
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -37,8 +60,9 @@ private sealed interface Slot {
 }
 
 /**
- * Today as a timeline: timed tasks and calendar meetings in order, with a "Now" line, and
- * everything without a time under "Anytime today". Uses the same task rows as the list.
+ * Today as a timeline: a rail runs down the left with a dot for every timed task and meeting,
+ * done ones ticked, an arrow marking "Now", and the next thing highlighted with how long until it.
+ * Everything without a time sits under "Anytime today".
  */
 fun LazyListScope.timelineItems(
     tasks: List<TaskEntity>,
@@ -55,7 +79,7 @@ fun LazyListScope.timelineItems(
     val anytime = ArrayList<TaskEntity>()
     for (t in tasks) {
         val at = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
-        if (at != null && at.toLocalDate() == today && !t.done) timed += Slot.TaskSlot(t, at.toLocalTime()) else anytime += t
+        if (at != null && at.toLocalDate() == today) timed += Slot.TaskSlot(t, at.toLocalTime()) else anytime += t
     }
     val allDay = events.filter { it.allDay }
     events.filter { !it.allDay }.forEach { e ->
@@ -64,6 +88,7 @@ fun LazyListScope.timelineItems(
     }
     timed.sortBy { it.at }
     val fmt = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
+    val next = timed.firstOrNull { it.at > now }
 
     allDay.forEach { e ->
         item(key = "tl-allday-${e.id}-${e.start}") { PhoneEventRow(e, Modifier.animateItem()) }
@@ -79,49 +104,54 @@ fun LazyListScope.timelineItems(
         }
     }
     var nowShown = false
-    timed.forEach { slot ->
+    timed.forEachIndexed { i, slot ->
         if (!nowShown && slot.at > now) {
             nowShown = true
-            item(key = "tl-now") { NowLine(now.format(fmt)) }
+            item(key = "tl-now") { NowMarker(now.format(fmt), Modifier.animateItem()) }
         }
         val key = when (slot) {
             is Slot.TaskSlot -> "tl-t${slot.task.id}"
             is Slot.EventSlot -> "tl-e${slot.event.id}-${slot.event.start}"
         }
         item(key = key) {
-            Row(Modifier.animateItem(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    slot.at.format(fmt),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (slot.at < now) Tracker.colors.faint else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(64.dp),
-                )
-                Box(Modifier.weight(1f)) {
-                    when (slot) {
-                        is Slot.TaskSlot -> TaskRow(
-                            task = slot.task,
-                            today = today,
-                            onToggle = { onToggle(slot.task) },
-                            onEdit = { onEdit(slot.task) },
-                            onDelete = { onDelete(slot.task) },
-                            showDate = false,
-                        )
-                        is Slot.EventSlot -> PhoneEventRow(slot.event)
-                    }
+            val done = slot is Slot.TaskSlot && slot.task.done
+            val node = when (slot) {
+                is Slot.EventSlot -> if (slot.event.color != 0) Color(slot.event.color) else MaterialTheme.colorScheme.primary
+                is Slot.TaskSlot -> if (slot.task.important) Tracker.colors.warning else MaterialTheme.colorScheme.primary
+            }
+            TimelineRow(
+                time = slot.at.format(fmt),
+                past = slot.at <= now,
+                done = done,
+                upNext = if (slot === next) untilLabel(now, slot.at) else null,
+                node = node,
+                first = i == 0,
+                last = i == timed.lastIndex,
+                modifier = Modifier.animateItem(),
+            ) {
+                when (slot) {
+                    is Slot.TaskSlot -> TaskRow(
+                        task = slot.task,
+                        today = today,
+                        onToggle = { onToggle(slot.task) },
+                        onEdit = { onEdit(slot.task) },
+                        onDelete = { onDelete(slot.task) },
+                        showDate = false,
+                    )
+                    is Slot.EventSlot -> PhoneEventRow(slot.event)
                 }
             }
         }
     }
-    if (!nowShown && timed.isNotEmpty()) item(key = "tl-now") { NowLine(now.format(fmt)) }
+    if (!nowShown && timed.isNotEmpty()) item(key = "tl-now") { NowMarker(now.format(fmt), Modifier.animateItem()) }
 
     if (anytime.isNotEmpty()) {
         item(key = "tl-anytime") {
-            Text(
-                "Anytime today",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, top = 10.dp),
-            )
+            Row(Modifier.padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ArrowDownward, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Anytime today", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         anytime.forEach { t ->
             item(key = "tl-a${t.id}") {
@@ -138,14 +168,139 @@ fun LazyListScope.timelineItems(
     }
 }
 
-@androidx.compose.runtime.Composable
-private fun NowLine(time: String) {
+private val TIME_COL = 58.dp
+private val RAIL_COL = 28.dp
+
+/** "in 25 min", "in 2 h 10 min". */
+private fun untilLabel(now: LocalTime, at: LocalTime): String {
+    val m = Duration.between(now, at).toMinutes().coerceAtLeast(1)
+    return when {
+        m < 60 -> "Up next · in $m min"
+        m % 60 == 0L -> "Up next · in ${m / 60} h"
+        else -> "Up next · in ${m / 60} h ${m % 60} min"
+    }
+}
+
+/**
+ * Time | rail with a dot (ticked when done) | the card. The rail is drawn a little past the row's
+ * edges so it runs unbroken from one item to the next.
+ */
+@Composable
+private fun TimelineRow(
+    time: String,
+    past: Boolean,
+    done: Boolean,
+    upNext: String?,
+    node: Color,
+    first: Boolean,
+    last: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val railColor = Tracker.colors.line
+    val pastRail = node.copy(alpha = 0.55f)
+    Row(modifier.height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            time,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = if (upNext != null) FontWeight.Bold else FontWeight.Normal),
+            color = when {
+                upNext != null -> MaterialTheme.colorScheme.primary
+                past -> Tracker.colors.faint
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.width(TIME_COL),
+        )
+        Box(
+            Modifier
+                .width(RAIL_COL)
+                .fillMaxHeight()
+                .drawBehind {
+                    val x = size.width / 2
+                    val ext = 8.dp.toPx() // reaches into the gap between items
+                    val top = if (first) size.height / 2 else -ext
+                    val bottom = if (last) size.height / 2 else size.height + ext
+                    // Past part of the day: solid in the item's colour; the future: a soft dashed line.
+                    if (past) {
+                        drawLine(pastRail, Offset(x, top), Offset(x, bottom), strokeWidth = 3.dp.toPx())
+                    } else {
+                        drawLine(
+                            railColor,
+                            Offset(x, top),
+                            Offset(x, bottom),
+                            strokeWidth = 2.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 5.dp.toPx())),
+                        )
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                done || past -> Box(
+                    Modifier.size(18.dp).clip(CircleShape).background(if (done) Tracker.colors.income else node),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                }
+                upNext != null -> {
+                    val pulse = rememberInfiniteTransition(label = "next")
+                    val s by pulse.animateFloat(1f, 1.35f, infiniteRepeatable(tween(800), RepeatMode.Reverse), label = "s")
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(18.dp).scale(s).clip(CircleShape).background(node.copy(alpha = 0.25f)))
+                        Box(Modifier.size(12.dp).clip(CircleShape).background(node))
+                    }
+                }
+                else -> Box(
+                    Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.background)
+                        .border(2.5.dp, node, CircleShape),
+                )
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            if (upNext != null) {
+                Row(
+                    Modifier
+                        .padding(bottom = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(upNext, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.primary)
+                }
+            }
+            content()
+        }
+    }
+}
+
+/** The current time: an arrow on the rail pointing at a red line across the day. */
+@Composable
+private fun NowMarker(time: String, modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.error
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Now", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = color, modifier = Modifier.width(64.dp))
-        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+    Row(modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "Now",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = color,
+            modifier = Modifier.width(TIME_COL),
+        )
+        Box(Modifier.width(RAIL_COL), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+        }
         Box(Modifier.weight(1f).height(2.dp).background(color.copy(alpha = 0.6f)))
         Spacer(Modifier.width(6.dp))
-        Text(time, style = MaterialTheme.typography.labelSmall, color = color)
+        Text(time, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = color)
     }
 }

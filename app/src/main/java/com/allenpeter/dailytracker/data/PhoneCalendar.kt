@@ -89,7 +89,52 @@ object PhoneCalendar {
                 }
             }
         }
-        return out.distinctBy { it.id to it.start }.sortedWith(compareByDescending<Event> { it.allDay }.thenBy { it.start })
+        return dedupe(out).sortedWith(compareByDescending<Event> { it.allDay }.thenBy { it.start })
+    }
+
+    /**
+     * The same holiday or meeting often comes from several calendars (two Google accounts, a
+     * "Holidays in India" calendar and the phone's own …): show it once.
+     */
+    private fun dedupe(list: List<Event>): List<Event> =
+        list.distinctBy { e ->
+            val title = e.title.trim().lowercase()
+            if (e.allDay) {
+                Triple(title, Instant.ofEpochMilli(e.start).atZone(ZoneOffset.UTC).toLocalDate().toEpochDay(), true)
+            } else {
+                Triple(title, e.start / 60_000L, false)
+            }
+        }
+
+    /** Days in [from]..[to] that have at least one event, for the dots on the month grid. */
+    fun eventDays(context: Context, from: LocalDate, to: LocalDate): Set<LocalDate> {
+        if (!canRead(context)) return emptySet()
+        val zone = ZoneId.systemDefault()
+        val begin = from.atStartOfDay(zone).toInstant().toEpochMilli()
+        val end = to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, begin - 86_400_000L)
+            ContentUris.appendId(it, end + 86_400_000L)
+        }.build()
+        val cols = arrayOf(CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.VISIBLE)
+        val days = HashSet<LocalDate>()
+        runCatching {
+            context.contentResolver.query(uri, cols, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.getInt(3) == 0) continue
+                    val allDay = c.getInt(2) == 1
+                    val z = if (allDay) ZoneOffset.UTC else zone
+                    var d = Instant.ofEpochMilli(c.getLong(0)).atZone(z).toLocalDate()
+                    val last = Instant.ofEpochMilli(maxOf(c.getLong(0), c.getLong(1) - 1)).atZone(z).toLocalDate()
+                    var guard = 0
+                    while (!d.isAfter(last) && guard++ < 62) {
+                        if (!d.isBefore(from) && !d.isAfter(to)) days += d
+                        d = d.plusDays(1)
+                    }
+                }
+            }
+        }
+        return days
     }
 
     /** Opens the event in the phone's calendar app. */

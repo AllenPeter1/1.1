@@ -136,7 +136,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, REMINDER_HELP, BACKUP_PASSWORD }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD }
 
 @Composable
 fun SettingsScreen() {
@@ -329,11 +329,6 @@ fun SettingsScreen() {
                     }
                 }
             }
-            SettingRow(
-                Icons.Rounded.AlarmOn,
-                "Reminders not ringing?",
-                if (notificationsOn && exactOn && batteryOk) "All set on this phone · tap to check" else "Fix it for this phone in a few taps",
-            ) { dialog = SettingsDialog.REMINDER_HELP }
         }
 
         // ---- Security & extras ----
@@ -362,18 +357,6 @@ fun SettingsScreen() {
                     },
                 )
             }
-            SwitchRow(
-                Icons.Rounded.Vibration,
-                "Vibration",
-                "A short buzz when you add, save, tick or delete",
-                checked = s.haptics,
-                onCheckedChange = { on ->
-                    vm.setHaptics(on)
-                    if (on) com.allenpeter.dailytracker.ui.Haptics(context).also {
-                        com.allenpeter.dailytracker.ui.Haptics.enabled = true
-                    }.success()
-                },
-            )
             val widgets = remember { AppWidgetManager.getInstance(context) }
             if (widgets != null && widgets.isRequestPinAppWidgetSupported) {
                 SettingRow(Icons.Rounded.Widgets, "Add home-screen widget", "See today's tasks and spending at a glance") {
@@ -571,12 +554,6 @@ fun SettingsScreen() {
                 vm.setBackupPassword(it)
                 dialog = SettingsDialog.NONE
             },
-        )
-        SettingsDialog.REMINDER_HELP -> ReminderHelpDialog(
-            notificationsOn = notificationsOn,
-            exactOn = exactOn,
-            batteryOk = batteryOk,
-            onDismiss = { dialog = SettingsDialog.NONE },
         )
         SettingsDialog.ERASE -> ConfirmDialog(
             title = "Erase all data?",
