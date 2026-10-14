@@ -38,7 +38,7 @@ class BackupManager(
                 type.label,
                 t.category,
                 (if (type == TxType.EXPENSE) "-" else "") + Money.plain(t.amountCents),
-                currency,
+                t.currency ?: currency,
                 t.note,
                 Payment.fromName(t.payment).let { if (it == Payment.UNSET) "" else it.label },
             )
@@ -100,6 +100,7 @@ class BackupManager(
                         put("repeatNext", t.repeatNext ?: JSONObject.NULL)
                         put("source", t.source ?: JSONObject.NULL)
                         put("externalId", t.externalId ?: JSONObject.NULL)
+                        put("currency", t.currency ?: JSONObject.NULL)
                     })
                 }
             })
@@ -188,6 +189,7 @@ class BackupManager(
                         repeatNext = if (o.isNull("repeatNext")) null else o.optLong("repeatNext"),
                         source = o.optStringOrNull("source"),
                         externalId = o.optStringOrNull("externalId"),
+                        currency = o.optStringOrNull("currency"),
                     )
                 }
             } ?: emptyList()

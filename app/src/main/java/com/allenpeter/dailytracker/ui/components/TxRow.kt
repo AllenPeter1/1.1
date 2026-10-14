@@ -55,7 +55,8 @@ fun TxRow(
 ) {
     val type = TxType.fromName(tx.type)
     val cat = Categories.find(type, tx.category)
-    val (amount, color) = signedAmount(type, tx.amountCents, currencyCode)
+    // An entry in another currency (an INR account on an AED app) shows in its own currency.
+    val (amount, color) = signedAmount(type, tx.amountCents, tx.currency ?: currencyCode)
     val colors = Tracker.colors
     val shape = RoundedCornerShape(18.dp)
     val subtitle = subtitleOverride ?: listOfNotNull(

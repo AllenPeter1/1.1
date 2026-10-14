@@ -20,6 +20,8 @@ import com.allenpeter.dailytracker.domain.Streak
 import com.allenpeter.dailytracker.domain.Period
 import com.allenpeter.dailytracker.domain.ReminderTimes
 import com.allenpeter.dailytracker.domain.Repeat
+import com.allenpeter.dailytracker.domain.TxType
+import com.allenpeter.dailytracker.domain.Payment
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
@@ -372,8 +374,62 @@ class TrackerRepository(
     suspend fun getTx(id: Long): TxEntity? = txs.getById(id)
     suspend fun lastCategory(type: String): String? = txs.lastCategory(type)
     suspend fun lastPayment(): String? = txs.lastPayment()
-    suspend fun deleteTx(tx: TxEntity) = txs.delete(tx)
-    suspend fun restoreTx(tx: TxEntity) = txs.insertAll(listOf(tx))
+    fun byCurrency(range: LongRange): Flow<List<com.allenpeter.dailytracker.data.db.CurrencyTotals>> =
+        txs.observeByCurrency(range.first, range.last)
+    suspend fun otherCurrencies(): List<String> = txs.otherCurrencies()
+
+    /** The last transfer half removed along with its partner, so Undo brings both back. */
+    private var lastPartner: TxEntity? = null
+
+    /** Deletes an entry. A transfer's other half (AED sent ↔ INR received) is deleted with it. */
+    suspend fun deleteTx(tx: TxEntity) {
+        val partner = transferPartner(tx)
+        txs.delete(tx)
+        if (partner != null) txs.delete(partner)
+        lastPartner = partner
+    }
+
+    suspend fun restoreTx(tx: TxEntity) {
+        val partner = lastPartner?.takeIf { p -> transferKey(p) != null && transferKey(p) == transferKey(tx) }
+        txs.insertAll(listOfNotNull(tx, partner))
+        lastPartner = null
+    }
+
+    private fun transferKey(tx: TxEntity): String? =
+        tx.externalId?.takeIf { it.startsWith("xfer:") }?.substringBeforeLast(':')
+
+    private suspend fun transferPartner(tx: TxEntity): TxEntity? {
+        val key = transferKey(tx) ?: return null
+        val other = if (tx.externalId!!.endsWith(":out")) "$key:in" else "$key:out"
+        return txs.byExternal(other)
+    }
+
+    /**
+     * Money moved between the user's own currencies — e.g. AED 1,000 sent from Dubai, ₹23,000
+     * received in India. Saved as two linked entries in "Transfer" (never counted as spending or
+     * income). A null currency means the main one.
+     */
+    suspend fun addTransfer(
+        fromCurrency: String?, fromCents: Long, toCurrency: String?, toCents: Long,
+        day: LocalDate, fromLabel: String, toLabel: String, note: String,
+    ) {
+        val key = "xfer:" + System.currentTimeMillis()
+        val extra = note.trim().takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
+        txs.insert(
+            TxEntity(
+                type = TxType.EXPENSE.name, amountCents = fromCents, category = com.allenpeter.dailytracker.domain.Categories.TRANSFER,
+                epochDay = day.toEpochDay(), note = "Sent → $toLabel$extra", payment = Payment.BANK.name,
+                externalId = "$key:out", currency = fromCurrency,
+            ),
+        )
+        txs.insert(
+            TxEntity(
+                type = TxType.INCOME.name, amountCents = toCents, category = com.allenpeter.dailytracker.domain.Categories.TRANSFER,
+                epochDay = day.toEpochDay(), note = "Received ← $fromLabel$extra", payment = Payment.BANK.name,
+                externalId = "$key:in", currency = toCurrency,
+            ),
+        )
+    }
 
     /** Saves a new or edited entry and returns its id. */
     suspend fun saveTx(tx: TxEntity, today: LocalDate = LocalDate.now()): Long {

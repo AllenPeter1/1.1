@@ -70,7 +70,7 @@ class CalendarViewModel(
             busyDays = busyDays,
             dayTasks = tasks,
             dayTx = txs,
-            dayTotals = Totals.of(txs, { TxType.fromName(it.type) }, { it.amountCents }),
+            dayTotals = Totals.of(txs.filter { it.currency == null && it.category != "Transfer" }, { TxType.fromName(it.type) }, { it.amountCents }),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarUiState())
 

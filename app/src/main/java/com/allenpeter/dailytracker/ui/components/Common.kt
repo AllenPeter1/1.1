@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.LocalGroceryStore
@@ -93,6 +94,7 @@ fun categoryIcon(key: String): ImageVector = when (key) {
     "subscription" -> Icons.Rounded.Subscriptions
     "school" -> Icons.Rounded.School
     "travel" -> Icons.Rounded.Flight
+    "transfer" -> Icons.Rounded.SwapHoriz
     "salary" -> Icons.Rounded.Work
     "freelance" -> Icons.Rounded.Laptop
     "business" -> Icons.Rounded.Business

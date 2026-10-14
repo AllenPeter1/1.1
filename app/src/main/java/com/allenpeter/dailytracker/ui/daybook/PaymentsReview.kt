@@ -63,6 +63,9 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
     val c = Tracker.colors
     var unticked by remember { mutableStateOf(setOf<String>()) }
     var showAll by remember { mutableStateOf(false) }
+    // Foreign-currency payments: converted with the remembered (or estimated) rate; tap to change it.
+    var fxVersion by remember { mutableStateOf(0) }
+    var rateFor by remember { mutableStateOf<PaymentSpotter.Pending?>(null) }
     val chosen = items.filter { it.id !in unticked }
     val shown = if (showAll) items else items.take(5)
     val zone = ZoneId.systemDefault()
@@ -122,10 +125,26 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
+                    if (PaymentSpotter.isForeign(p, currency, context)) {
+                        val rate = remember(p.id, fxVersion) { com.allenpeter.dailytracker.data.FxStore.rate(context, p.currency!!, currency) }
+                        Text(
+                            PaymentSpotter.originalText(p) + " · " +
+                                (rate?.let { "1 ${p.currency} = ${com.allenpeter.dailytracker.domain.Money.symbol(currency)}" + com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) + if (it.sure) "" else " (estimate)" } ?: "set rate") +
+                                " · Change",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClickLabel = "Change exchange rate") { rateFor = p }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    PaymentSpotter.amountText(p, currency),
+                    remember(p.id, fxVersion) { PaymentSpotter.amountText(context, p, currency) },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = if (p.type == TxType.INCOME) c.income else c.expense,
                 )
@@ -175,5 +194,22 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
                 },
             ) { Text("Dismiss") }
         }
+    }
+    rateFor?.let { p ->
+        val from = p.currency ?: return@let
+        val r = com.allenpeter.dailytracker.data.FxStore.rate(context, from, currency)
+        com.allenpeter.dailytracker.ui.components.RateDialog(
+            from = from,
+            to = currency,
+            initial = r?.value ?: java.math.BigDecimal.ONE,
+            sure = r?.sure == true,
+            foreignCents = p.amountCents,
+            onDismiss = { rateFor = null },
+            onSave = {
+                com.allenpeter.dailytracker.data.FxStore.set(context, from, currency, it)
+                fxVersion++
+                rateFor = null
+            },
+        )
     }
 }

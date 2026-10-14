@@ -692,3 +692,33 @@ class IndianMoneyTest {
         assertEquals("-₹5,000.00", Money.format(-500000, "INR"))
     }
 }
+
+class FxRatesTest {
+    @Test fun peggedRatesAreExact() {
+        assertEquals("3.6725", FxRates.rateText(FxRates.estimate("USD", "AED")!!))
+        assertTrue(FxRates.isExact("USD", "AED"))
+        assertFalse(FxRates.isExact("USD", "INR"))
+    }
+
+    @Test fun convertsUsdToInr() {
+        val rate = java.math.BigDecimal("88")
+        assertEquals(220_000L, FxRates.convert(2_500L, rate)) // USD 25.00 -> 2,200.00
+    }
+
+    @Test fun findsUnconvertedForeignAmountInNote() {
+        assertEquals("USD" to 2_500L, FxRates.foreignInNote("GOOGLEPlay · USD 25.00", "INR"))
+        assertEquals("USD" to 2_500L, FxRates.foreignInNote("GOOGLEPlay · USD 25.00 @ 88", "INR"))
+        assertEquals("GOOGLEPlay · USD 25.00 @ 87.2", FxRates.noteWithRate("GOOGLEPlay · USD 25.00 @ 88", java.math.BigDecimal("87.20")))
+        assertNull(FxRates.foreignInNote("Lulu · AED 45.00", "AED"))
+        assertEquals("GOOGLEPlay · USD 25.00 @ 88.5", FxRates.noteWithRate("GOOGLEPlay · USD 25.00", java.math.BigDecimal("88.50")))
+    }
+
+    @Test fun bankSmsPrefersAppCurrencyWhenBothShown() {
+        val sms = "Your card XX1234 was used for USD 25.00 (INR 2,206.40) at GOOGLE PLAY on 14-10-26. Avl Lmt INR 50,000"
+        val inr = BankSms.parse(sms, "INR")!!
+        assertEquals(220_640L, inr.amountCents)
+        assertEquals("INR", inr.currency)
+        val noBase = BankSms.parse(sms)!!
+        assertEquals("USD", noBase.currency)
+    }
+}

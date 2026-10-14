@@ -48,7 +48,11 @@ object BankSms {
     private val CREDIT = Regex("\\b(credited|received|deposited|deposit|refund|refunded|reversed|reversal|cashback of|salary)\\b")
     private val BANKISH = Regex("\\b(a/c|ac|acct|account|card|upi|vpa|bank|txn|transaction|ref|imps|neft|rtgs|wallet|pos|atm|avl|available|balance)\\b")
 
-    fun parse(body: String): SmsTx? {
+    /**
+     * [base] = the app's currency: when a message shows both ("USD 25.00 … INR 2,206.40 debited"),
+     * the amount in the app's currency is the one charged, so it wins.
+     */
+    fun parse(body: String, base: String? = null): SmsTx? {
         val low = body.lowercase().replace('\n', ' ')
         if (IGNORE.containsMatchIn(low)) return null
         if (!BANKISH.containsMatchIn(low)) return null
@@ -66,7 +70,7 @@ object BankSms {
             else -> TxType.EXPENSE
         }
 
-        val amount = findAmount(low) ?: return null
+        val amount = findAmount(low, base) ?: return null
         val merchant = merchant(body, low, type)
         val payment = when {
             Regex("\\b(upi|vpa|gpay|phonepe|paytm|apple pay|wallet)\\b").containsMatchIn(low) -> Payment.WALLET
@@ -85,7 +89,7 @@ object BankSms {
     }
 
     /** The transaction amount — not the "available balance" or "credit limit" figures. */
-    private fun findAmount(low: String): Pair<Long, String?>? {
+    private fun findAmount(low: String, base: String? = null): Pair<Long, String?>? {
         val candidates = mutableListOf<Triple<Int, Long, String?>>()
         Regex("(?<![\\p{L}])($CUR)\\s*$NUM").findAll(low).forEach { m ->
             cents(m.groupValues[2])?.let { candidates += Triple(m.range.first, it, code(m.groupValues[1])) }
@@ -93,10 +97,11 @@ object BankSms {
         Regex("$NUM\\s*($CUR)(?![\\p{L}])").findAll(low).forEach { m ->
             cents(m.groupValues[1])?.let { candidates += Triple(m.range.first, it, code(m.groupValues[2])) }
         }
-        val good = candidates.sortedBy { it.first }.firstOrNull { (pos, _, _) ->
+        val usable = candidates.sortedBy { it.first }.filter { (pos, _, _) ->
             val before = low.substring(maxOf(0, pos - 24), pos)
             !Regex("(bal|balance|limit|lmt|avl|available|outstanding|due)[^0-9]*$").containsMatchIn(before)
-        } ?: return null
+        }
+        val good = (if (base != null) usable.firstOrNull { it.third == base } else null) ?: usable.firstOrNull() ?: return null
         return good.second to good.third
     }
 

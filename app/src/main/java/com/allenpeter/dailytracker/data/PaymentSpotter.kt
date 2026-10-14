@@ -173,9 +173,21 @@ object PaymentSpotter {
     fun notificationId(id: String): Int = 1_500_000_000 + (id.hashCode() and 0x0FFFFFFF) % 500_000_000
 
     /** "AED 45.00 · Lulu Hypermarket" — shared by the notification and the Daybook card. */
-    fun amountText(p: Pending, appCurrency: String): String =
-        (if (p.type == TxType.INCOME) "+" else "−") +
-            if (p.currency != null && p.currency != appCurrency) "${p.currency} ${Money.plain(p.amountCents)}" else Money.format(p.amountCents, appCurrency)
+    /** Paid in a currency that isn't one of the user's own — so it is converted to the main one. */
+    fun isForeign(p: Pending, appCurrency: String, context: Context? = null) =
+        p.currency != null && p.currency != appCurrency && (context == null || p.currency !in MyCurrencies.extras(context))
+
+    /** "−₹2,200.00" — converted when the payment was in another currency (and a rate is known). */
+    fun amountText(context: Context, p: Pending, appCurrency: String): String {
+        val sign = if (p.type == TxType.INCOME) "+" else "−"
+        if (!isForeign(p, appCurrency, context)) return sign + Money.format(p.amountCents, p.currency ?: appCurrency)
+        val rate = FxStore.rate(context, p.currency!!, appCurrency)
+            ?: return sign + "${p.currency} ${Money.plain(p.amountCents)}"
+        return sign + Money.format(com.allenpeter.dailytracker.domain.FxRates.convert(p.amountCents, rate.value), appCurrency)
+    }
+
+    /** "USD 25.00" — the amount as paid, for a foreign payment. */
+    fun originalText(p: Pending): String = "${p.currency} ${Money.plain(p.amountCents)}"
 
     fun detailText(p: Pending): String = listOfNotNull(
         p.category,
@@ -236,21 +248,21 @@ class PaymentListener : NotificationListenerService() {
         val bodies = listOf(text, lines).filter { it.isNotBlank() }
         if (bodies.isEmpty()) return
         scope.launch {
+            val appCurrency = runCatching { (context as DailyTrackerApp).container.settingsRepository.current().currencyCode }.getOrNull()
             for (body in bodies) {
-                val parsed = BankSms.parse(body) ?: continue
+                val parsed = BankSms.parse(body, appCurrency) ?: continue
                 // The same alert is often posted again (updated, re-grouped): one id per message per day.
                 val day = n.postTime / 86_400_000L
                 val id = "ntf:" + Integer.toHexString("${title.lowercase()}|${body.trim()}|$day".hashCode()) + ":" + body.length
                 val pending = PaymentSpotter.offer(context, id, parsed, n.postTime) ?: continue
                 if (PaymentSpotter.mode(context) == PaymentSpotter.Mode.NOTIFY) {
-                    val currency = runCatching {
-                        (context as DailyTrackerApp).container.settingsRepository.current().currencyCode
-                    }.getOrNull() ?: pending.currency ?: "AED"
+                    val currency = appCurrency ?: pending.currency ?: "AED"
                     Notifications.showPaymentSpotted(
                         context,
                         pending,
                         title = (if (pending.type == TxType.INCOME) "Money received: " else "Payment spotted: ") +
-                            PaymentSpotter.amountText(pending, currency).drop(1),
+                            PaymentSpotter.amountText(context, pending, currency).drop(1) +
+                            if (PaymentSpotter.isForeign(pending, currency, context)) " (" + PaymentSpotter.originalText(pending) + ")" else "",
                         text = listOfNotNull(pending.merchant, PaymentSpotter.detailText(pending).ifBlank { null }).joinToString(" · "),
                     )
                 }

@@ -170,6 +170,43 @@ fun EntryScreen(onDone: () -> Unit) {
         ) {
             Spacer(Modifier.height(2.dp))
             AmountDisplay(state, accent)
+            // Money kept in more than one currency (AED here, INR at home): pick this entry's.
+            val ctxForCurrencies = androidx.compose.ui.platform.LocalContext.current
+            val currencies = remember(state.currencyCode) {
+                com.allenpeter.dailytracker.data.MyCurrencies.all(ctxForCurrencies, state.currencyCode)
+                    .let { if (state.entryCurrency != null && state.entryCurrency !in it) it + state.entryCurrency else it }
+            }
+            if (currencies.size > 1 && state.category != com.allenpeter.dailytracker.domain.Categories.TRANSFER) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    currencies.forEach { code ->
+                        androidx.compose.material3.FilterChip(
+                            selected = state.shownCurrency == code,
+                            onClick = { vm.onCurrency(code) },
+                            label = { Text(code, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold) },
+                        )
+                    }
+                }
+            }
+            // Paid in another currency (from a bank alert): one tap converts it with a rate the user can set.
+            val foreign = remember(state.note, state.currencyCode) {
+                com.allenpeter.dailytracker.domain.FxRates.foreignInNote(state.note, state.shownCurrency)
+            }
+            val fxContext = androidx.compose.ui.platform.LocalContext.current
+            if (foreign != null && !state.loading) {
+                com.allenpeter.dailytracker.ui.components.ForeignAmountCard(
+                    from = foreign.first,
+                    foreignCents = foreign.second,
+                    to = state.currencyCode,
+                    currentCents = state.amount.cents,
+                    onConvert = { cents, rate ->
+                        vm.applyConversion(cents, com.allenpeter.dailytracker.domain.FxRates.noteWithRate(state.note, rate))
+                        com.allenpeter.dailytracker.data.FxStore.set(fxContext, foreign.first, state.currencyCode, rate)
+                    },
+                )
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -351,7 +388,7 @@ private fun TypeSwitch(type: TxType, onType: (TxType) -> Unit) {
 private fun AmountDisplay(state: EntryUiState, accent: androidx.compose.ui.graphics.Color) {
     val symbols = remember { DecimalFormatSymbols.getInstance() }
     val text = state.amount.display(symbols.groupingSeparator, symbols.decimalSeparator)
-    val symbol = Money.symbol(state.currencyCode)
+    val symbol = Money.symbol(state.shownCurrency)
     Column(
         Modifier
             .fillMaxWidth()

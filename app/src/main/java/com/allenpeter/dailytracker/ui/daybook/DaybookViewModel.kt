@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import com.allenpeter.dailytracker.data.db.inMainTotals
 
 data class CategoryBar(
     val category: Category,
@@ -52,6 +53,8 @@ data class DaybookUiState(
     /** This month's spending against each category's limit. */
     val categoryBudgets: List<com.allenpeter.dailytracker.domain.CategoryBudgets.Status> = emptyList(),
     val goals: List<com.allenpeter.dailytracker.domain.Goal> = emptyList(),
+    /** In / out / transfers per currency, when more than the main currency is used. */
+    val byCurrency: List<com.allenpeter.dailytracker.data.db.CurrencyTotals> = emptyList(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -83,17 +86,21 @@ class DaybookViewModel(
 
     private val trend = today.flatMapLatest { d ->
         repository.txBetween(d.minusMonths(5).withDayOfMonth(1).toEpochDay()..d.toEpochDay())
+            .map { all -> all.filter { it.inMainTotals } }
             .map { list -> MonthlyTrend.of(list, d, 6, { it.epochDay }, { TxType.fromName(it.type) }, { it.amountCents }) }
     }
 
     /** This month's spending per category, for the category budgets. */
     private val monthByCategory = today.flatMapLatest { d ->
         repository.txBetween(d.withDayOfMonth(1).toEpochDay()..d.toEpochDay()).map { list ->
-            list.filter { it.type == TxType.EXPENSE.name }.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { it.amountCents } }
+            list.filter { it.type == TxType.EXPENSE.name && it.inMainTotals }.groupBy { it.category }.mapValues { (_, l) -> l.sumOf { it.amountCents } }
         }
     }
 
-    private val trendAndCats = combine(trend, monthByCategory) { t, c -> t to c }
+    private val byCurrency = combine(settingsRepository.settings.map { it.period }.distinctUntilChanged(), today) { p, d -> p to d }
+        .flatMapLatest { (p, d) -> repository.byCurrency(p.range(d)) }
+
+    private val trendAndCats = combine(trend, monthByCategory, byCurrency) { t, c, fx -> Triple(t, c, fx) }
 
     val state: StateFlow<DaybookUiState> = combine(
         settingsRepository.settings,
@@ -101,20 +108,22 @@ class DaybookViewModel(
         month,
         today,
         trendAndCats,
-    ) { settings, items, insight, day, (months, cats) ->
+    ) { settings, items, insight, day, (months, cats, fx) ->
+        val main = items.filter { it.inMainTotals }
         DaybookUiState(
             loading = false,
             currencyCode = settings.currencyCode,
             period = settings.period,
-            totals = Totals.of(items, { TxType.fromName(it.type) }, { it.amountCents }),
-            bars = bars(items),
+            // Totals, bars and the trend are in the main currency only, without transfers.
+            totals = Totals.of(main, { TxType.fromName(it.type) }, { it.amountCents }),
+            bars = bars(main),
             days = items.groupBy { it.epochDay }
                 .map { (epochDay, list) ->
                     val d = LocalDate.ofEpochDay(epochDay)
                     TxDay(
                         day = d,
                         label = Dates.relativeDayLabel(d, day),
-                        netCents = Totals.of(list, { TxType.fromName(it.type) }, { it.amountCents }).netCents,
+                        netCents = Totals.of(list.filter { it.inMainTotals }, { TxType.fromName(it.type) }, { it.amountCents }).netCents,
                         items = list,
                     )
                 }
@@ -124,6 +133,7 @@ class DaybookViewModel(
             trend = months,
             categoryBudgets = com.allenpeter.dailytracker.domain.CategoryBudgets.statuses(settings.categoryBudgets, cats),
             goals = settings.goals,
+            byCurrency = fx.takeIf { list -> list.any { it.currency.isNotEmpty() || it.transferIn > 0 || it.transferOut > 0 } }.orEmpty(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaybookUiState())
 

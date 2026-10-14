@@ -35,7 +35,12 @@ data class EntryUiState(
     val repeat: Repeat = Repeat.NONE,
     val saving: Boolean = false,
     val error: String? = null,
-)
+    /** The entry's own currency when it isn't the main one (an INR account on an AED app); null = main. */
+    val entryCurrency: String? = null,
+) {
+    /** The currency this entry is in. */
+    val shownCurrency: String get() = entryCurrency ?: currencyCode
+}
 
 sealed interface EntryEvent {
     data class Saved(val message: String) : EntryEvent
@@ -77,6 +82,7 @@ class EntryViewModel(
                         note = existing.note,
                         payment = Payment.fromName(existing.payment),
                         repeat = Repeat.fromName(existing.repeatRule),
+                        entryCurrency = existing.currency,
                     )
                 }
             } else {
@@ -119,6 +125,12 @@ class EntryViewModel(
     fun onCategory(name: String) = _state.update { it.copy(category = name, error = null) }
     fun onDate(date: LocalDate) = _state.update { it.copy(date = date) }
     fun onNote(note: String) = _state.update { it.copy(note = note.take(MAX_NOTE)) }
+    fun onCurrency(code: String) = _state.update { it.copy(entryCurrency = code.takeIf { c -> c != it.currencyCode }) }
+
+    /** A foreign-currency payment converted to the app's currency; the note keeps "USD 25.00 @ 88". */
+    fun applyConversion(cents: Long, note: String) = _state.update {
+        it.copy(amount = AmountInput.fromCents(cents, Money.fractionDigits(it.currencyCode)), note = note.take(MAX_NOTE), error = null)
+    }
     fun onPayment(p: Payment) = _state.update { it.copy(payment = p) }
     fun onRepeat(r: Repeat) = _state.update { it.copy(repeat = r) }
 
@@ -145,6 +157,7 @@ class EntryViewModel(
                 repeatNext = base?.repeatNext,
                 source = base?.source,
                 externalId = base?.externalId,
+                currency = s.entryCurrency?.takeIf { it != s.currencyCode },
             )
             repository.saveTx(entity)
             // Learn from the user: if they correct a category (or pick one Daysum couldn't guess),
@@ -155,7 +168,7 @@ class EntryViewModel(
                 val taught = base == null && com.allenpeter.dailytracker.domain.CategoryGuess.guess(s.type, note) == "Other" && entity.category != "Other"
                 if (fixed || taught) runCatching { settingsRepository.learnCategory(note, entity.category) }
             }
-            val amount = Money.format(entity.amountCents, s.currencyCode)
+            val amount = Money.format(entity.amountCents, s.shownCurrency)
             val message = when {
                 base != null -> "Entry updated"
                 s.repeat != Repeat.NONE -> "Saved — repeats ${s.repeat.label.lowercase()}"

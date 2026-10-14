@@ -50,7 +50,12 @@ object Categories {
 
     /** Looks up a stored category name; unknown names (e.g. from an old backup) get a neutral style. */
     fun find(type: TxType, name: String): Category =
-        forType(type).firstOrNull { it.name == name } ?: Category(name, FALLBACK_COLOR, "other")
+        if (name == TRANSFER) Transfer
+        else forType(type).firstOrNull { it.name == name } ?: Category(name, FALLBACK_COLOR, "other")
+
+    /** Money moved between the user's own currencies (AED → INR). Not spending, not income. */
+    const val TRANSFER = "Transfer"
+    val Transfer = Category(TRANSFER, 0xFF3E4784, "transfer")
 }
 
 /** How an entry was paid. Stored by [name]; UNSET is for entries made before this field existed. */

@@ -136,7 +136,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, OTHER_CURRENCIES, ADD_CURRENCY }
 
 @Composable
 fun SettingsScreen() {
@@ -253,6 +253,14 @@ fun SettingsScreen() {
         GroupTitle("Money")
         SettingsCard(padded = false) {
             SettingRow(Icons.Rounded.CurrencyExchange, "Currency", currencyLabel(s.currencyCode)) { dialog = SettingsDialog.CURRENCY }
+            // Money kept in other currencies too (an INR account in India next to AED in Dubai).
+            val extras = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.MyCurrencies.extras(context) }
+            SettingRow(
+                Icons.Rounded.CurrencyExchange,
+                "Other currencies",
+                if (extras.isEmpty()) "Add one if you also keep money in another country — e.g. INR"
+                else extras.joinToString(" · ") + " — shown separately in Daybook",
+            ) { dialog = SettingsDialog.OTHER_CURRENCIES }
         }
 
         // ---- Smart features (always on; only SMS needs a one-time permission) ----
@@ -708,6 +716,49 @@ fun SettingsScreen() {
                 }) { Text("Turn off", color = MaterialTheme.colorScheme.error) }
             },
         )
+        SettingsDialog.OTHER_CURRENCIES -> {
+            val extras = com.allenpeter.dailytracker.data.MyCurrencies.extras(context)
+            AlertDialog(
+                onDismissRequest = { dialog = SettingsDialog.NONE },
+                title = { Text("Other currencies") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "For money you keep in another currency — like an account back home. Entries in it stay in that " +
+                                "currency, Daybook shows its money in and out separately, and you can record transfers between them.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        if (extras.isEmpty()) {
+                            Text("None yet.", style = MaterialTheme.typography.bodyLarge)
+                        }
+                        extras.forEach { code ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(currencyLabel(code), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    com.allenpeter.dailytracker.data.MyCurrencies.remove(context, code)
+                                    payVersion++
+                                }) { Text("Remove") }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Done") } },
+                dismissButton = { TextButton(onClick = { dialog = SettingsDialog.ADD_CURRENCY }) { Text("Add currency") } },
+            )
+        }
+        SettingsDialog.ADD_CURRENCY -> CurrencyDialog(
+            current = "",
+            title = "Add a currency",
+            hint = "Pick the currency of your other account. Your main currency stays ${cur.currencyCode}.",
+            onDismiss = { dialog = SettingsDialog.OTHER_CURRENCIES },
+            onPick = {
+                if (it != cur.currencyCode) com.allenpeter.dailytracker.data.MyCurrencies.add(context, it)
+                payVersion++
+                dialog = SettingsDialog.OTHER_CURRENCIES
+            },
+        )
         SettingsDialog.SMS_IMPORT -> ConfirmDialog(
             title = "Import recent bank SMS?",
             message = "Add payments from the last 30 days that aren't in your Daybook yet. You can edit or delete any of them.",
@@ -897,7 +948,13 @@ private val POPULAR = listOf(
 )
 
 @Composable
-fun CurrencyDialog(current: String, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+fun CurrencyDialog(
+    current: String,
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+    title: String = "Currency",
+    hint: String = "Changing currency only changes the symbol shown; amounts aren't converted.",
+) {
     var query by rememberSaveable { mutableStateOf("") }
     val all = remember {
         val available = Currency.getAvailableCurrencies().map { it.currencyCode }.toSet()
@@ -914,11 +971,11 @@ fun CurrencyDialog(current: String, onDismiss: () -> Unit, onPick: (String) -> U
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Currency") },
+        title = { Text(title) },
         text = {
             Column {
                 Text(
-                    "Changing currency only changes the symbol shown; amounts aren't converted.",
+                    hint,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

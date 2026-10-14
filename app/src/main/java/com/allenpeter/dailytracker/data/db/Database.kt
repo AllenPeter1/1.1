@@ -63,6 +63,24 @@ data class TxEntity(
     val source: String? = null,
     /** Fingerprint of the bank SMS it was read from, so the same SMS is never added twice. */
     val externalId: String? = null,
+    /**
+     * ISO code when the entry is in another currency than the app's main one ("INR" for an Indian
+     * account on an AED app); null = the main currency. (DB version 4.)
+     */
+    val currency: String? = null,
+)
+
+/** Counts in the main-currency totals: not another currency, and not a transfer between currencies. */
+val TxEntity.inMainTotals: Boolean get() = currency == null && category != "Transfer"
+
+/** One currency's totals in a period: money in and out, and transfers sent and received. */
+data class CurrencyTotals(
+    /** "" = the main currency. */
+    val currency: String,
+    val income: Long,
+    val expense: Long,
+    val transferIn: Long,
+    val transferOut: Long,
 )
 
 /** One row of "where the money went": a category and its total. */
@@ -141,25 +159,25 @@ interface TxDao {
     fun observeBetween(fromDay: Long, toDay: Long): Flow<List<TxEntity>>
 
     /** Total expenses in a day range (used for budget, insights and Home). */
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
     fun observeSpent(fromDay: Long, toDay: Long): Flow<Long>
 
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun spent(fromDay: Long, toDay: Long): Long
 
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND category = :category AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND category = :category AND currency IS NULL AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun spentIn(category: String, fromDay: Long, toDay: Long): Long
 
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun earned(fromDay: Long, toDay: Long): Long
 
-    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions")
+    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL")
     suspend fun balanceOnce(): Long
 
     @Query(
         """
         SELECT category, SUM(amountCents) AS total FROM transactions
-        WHERE type = 'EXPENSE' AND epochDay BETWEEN :fromDay AND :toDay
+        WHERE type = 'EXPENSE' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay
         GROUP BY category ORDER BY total DESC
         """
     )
@@ -168,9 +186,31 @@ interface TxDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE externalId = :externalId")
     suspend fun countExternal(externalId: String): Int
 
-    /** All-time balance: income minus expenses. */
-    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions")
+    /** All-time balance in the main currency: income minus expenses (transfers out included). */
+    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL")
     fun observeBalance(): Flow<Long>
+
+    /** Per currency in a day range: money in, money out, transfers received and sent. */
+    @Query(
+        """
+        SELECT COALESCE(currency, '') AS currency,
+            COALESCE(SUM(CASE WHEN type = 'INCOME' AND category != 'Transfer' THEN amountCents ELSE 0 END), 0) AS income,
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' AND category != 'Transfer' THEN amountCents ELSE 0 END), 0) AS expense,
+            COALESCE(SUM(CASE WHEN type = 'INCOME' AND category = 'Transfer' THEN amountCents ELSE 0 END), 0) AS transferIn,
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' AND category = 'Transfer' THEN amountCents ELSE 0 END), 0) AS transferOut
+        FROM transactions WHERE epochDay BETWEEN :fromDay AND :toDay
+        GROUP BY COALESCE(currency, '')
+        """
+    )
+    fun observeByCurrency(fromDay: Long, toDay: Long): Flow<List<CurrencyTotals>>
+
+    /** The other entry of a transfer (same "xfer:…" id, other side). */
+    @Query("SELECT * FROM transactions WHERE externalId = :externalId LIMIT 1")
+    suspend fun byExternal(externalId: String): TxEntity?
+
+    /** Currencies used on entries besides the main one. */
+    @Query("SELECT DISTINCT currency FROM transactions WHERE currency IS NOT NULL")
+    suspend fun otherCurrencies(): List<String>
 
     @Query(
         """
@@ -228,6 +268,13 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
+/** Version 3 → 4: entries in other currencies (an INR account next to AED), for transfers and travel. */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN currency TEXT")
+    }
+}
+
 /** Version 2 → 3: task notes, checklist and list; where an entry came from (SMS, voice …). */
 val MIGRATION_2_3 = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -239,7 +286,7 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [TaskEntity::class, TxEntity::class], version = 3, exportSchema = true)
+@Database(entities = [TaskEntity::class, TxEntity::class], version = 4, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
     abstract fun txDao(): TxDao
@@ -248,7 +295,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "daily_tracker.db")
                 // Never use destructive migration: it would wipe people's data. Add a Migration for each new version.
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

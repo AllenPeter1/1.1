@@ -66,16 +66,22 @@ class Assistant(
 
         // A pasted or shared bank SMS.
         if (heard.length > 40) {
-            BankSms.parse(heard)?.let { sms ->
+            BankSms.parse(heard, currency)?.let { sms ->
+                // Paid in another currency: convert with the remembered (or estimated) rate.
+                val ownOther = sms.currency != null && sms.currency != currency && context != null &&
+                    sms.currency in MyCurrencies.extras(context)
+                val foreign = sms.currency != null && sms.currency != currency && !ownOther
+                val rate = if (foreign && context != null) FxStore.rate(context, sms.currency!!, currency) else null
+                val cents = rate?.let { com.allenpeter.dailytracker.domain.FxRates.convert(sms.amountCents, it.value) } ?: sms.amountCents
+                val original = if (foreign) "${sms.currency} ${Money.plain(sms.amountCents)}" +
+                    (rate?.let { " @ " + com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) } ?: "") else null
                 val entity = TxEntity(
                     type = sms.type.name,
-                    amountCents = sms.amountCents,
+                    amountCents = cents,
                     category = sms.category,
                     epochDay = today.toEpochDay(),
-                    note = listOfNotNull(
-                        sms.merchant,
-                        if (sms.currency != null && sms.currency != currency) "${sms.currency} ${Money.plain(sms.amountCents)}" else null,
-                    ).joinToString(" · "),
+                    note = listOfNotNull(sms.merchant, original).joinToString(" · "),
+                    currency = if (ownOther) sms.currency else null,
                     payment = sms.payment.name,
                     source = SmsCapture.SOURCE_SMS,
                     externalId = BankSms.fingerprint(null, heard, 0),
@@ -85,14 +91,20 @@ class Assistant(
                 val what = if (sms.type == TxType.INCOME) "income" else "expense"
                 return AssistantReply(
                     heard = heard,
-                    reply = "Added $what ${money(sms.amountCents)}" + (sms.merchant?.let { " · $it" } ?: "") + " · ${short(sms.type, sms.category)}",
+                    reply = "Added $what ${if (ownOther) Money.format(cents, sms.currency!!) else money(cents)}" + (sms.merchant?.let { " · $it" } ?: "") + " · ${short(sms.type, sms.category)}" +
+                        when {
+                            original == null -> ""
+                            rate == null -> "\nPaid $original — tap Edit to set the exchange rate."
+                            rate.sure -> "\nPaid $original."
+                            else -> "\nPaid $original at an estimated rate — tap Edit to change it."
+                        },
                     kind = if (sms.type == TxType.INCOME) AssistantReply.Kind.INCOME else AssistantReply.Kind.EXPENSE,
                     undo = { repository.getTx(id)?.let { repository.deleteTx(it) } },
                     entryId = id,
                     spoken = if (sms.type == TxType.INCOME) {
-                        "Got it. ${say(sms.amountCents)} received" + (sms.merchant?.let { " from $it" } ?: "") + "."
+                        "Got it. ${say(cents)} received" + (sms.merchant?.let { " from $it" } ?: "") + "."
                     } else {
-                        "Got it. ${say(sms.amountCents)}" + (sms.merchant?.let { " at $it" } ?: "") +
+                        "Got it. ${say(cents)}" + (sms.merchant?.let { " at $it" } ?: "") +
                             ", for ${short(sms.type, sms.category).lowercase()}."
                     },
                 )

@@ -41,16 +41,22 @@ class SmsCapture(
     /** Builds the entry for a parsed SMS. Foreign-currency amounts keep their currency in the note. */
     suspend fun toEntity(parsed: SmsTx, externalId: String, sentAt: Long, source: String = SOURCE_SMS): TxEntity {
         val appCurrency = settingsRepository.current().currencyCode
-        val foreign = parsed.currency != null && parsed.currency != appCurrency
-        val note = listOfNotNull(
-            parsed.merchant,
-            if (foreign) "${parsed.currency} ${Money.plain(parsed.amountCents)}" else null,
-        ).joinToString(" · ")
+        // An alert from the user's other account (INR in India on an AED app) stays in that currency.
+        val ownOther = parsed.currency != null && parsed.currency != appCurrency && parsed.currency in MyCurrencies.extras(context)
+        val foreign = parsed.currency != null && parsed.currency != appCurrency && !ownOther
+        // Paid in another currency (USD 25.00 on an INR app): convert with the user's rate, or the
+        // built-in one, and keep the original amount and rate in the note ("USD 25.00 @ 88").
+        val rate = if (foreign) FxStore.rate(context, parsed.currency!!, appCurrency) else null
+        val amountCents = if (rate != null) com.allenpeter.dailytracker.domain.FxRates.convert(parsed.amountCents, rate.value) else parsed.amountCents
+        val original = if (foreign) "${parsed.currency} ${Money.plain(parsed.amountCents)}" +
+            (rate?.let { " @ " + com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) } ?: "") else null
+        val note = listOfNotNull(parsed.merchant, original).joinToString(" · ")
         val day = Instant.ofEpochMilli(if (sentAt > 0) sentAt else System.currentTimeMillis())
             .atZone(ZoneId.systemDefault()).toLocalDate()
         return TxEntity(
             type = parsed.type.name,
-            amountCents = parsed.amountCents,
+            amountCents = amountCents,
+            currency = if (ownOther) parsed.currency else null,
             // A shop the user already re-categorised (e.g. ENOC → Transport) keeps that category.
             category = com.allenpeter.dailytracker.domain.LearnedCategories.lookup(settingsRepository.current().learnedCategories, note)
                 ?.takeIf { c -> com.allenpeter.dailytracker.domain.Categories.forType(parsed.type).any { it.name == c } }
@@ -66,7 +72,7 @@ class SmsCapture(
     /** A new SMS just arrived. Adds it if it's a bank message and auto-capture is on. */
     suspend fun handleIncoming(sender: String?, body: String, sentAt: Long) {
         if (!settingsRepository.current().smsAuto) return
-        val parsed = BankSms.parse(body) ?: return
+        val parsed = BankSms.parse(body, settingsRepository.current().currencyCode) ?: return
         val entity = toEntity(parsed, BankSms.fingerprint(sender, body, sentAt), sentAt)
         val id = repository.addFromSms(entity) ?: return
         val currency = settingsRepository.current().currencyCode
@@ -94,7 +100,7 @@ class SmsCapture(
                 val sender = c.getString(0)
                 val body = c.getString(1) ?: continue
                 val date = c.getLong(2)
-                val parsed = BankSms.parse(body) ?: continue
+                val parsed = BankSms.parse(body, settingsRepository.current().currencyCode) ?: continue
                 val entity = toEntity(parsed, BankSms.fingerprint(sender, body, date), date)
                 if (repository.addFromSms(entity) != null) added++
             }
