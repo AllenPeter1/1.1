@@ -95,6 +95,75 @@ enum class IslandMode { HIDDEN, PEEK, OPEN, SETTLE }
 /** The island peeks only once per app start, not every time Home is shown. */
 internal var peekedThisLaunch = false
 
+/**
+ * The island's state, shared so it can be drawn above a sheet (the assistant) that covers Home:
+ * otherwise it would sit under the sheet's dimmed backdrop and look faded.
+ */
+object IslandHost {
+    var mode by androidx.compose.runtime.mutableStateOf(IslandMode.HIDDEN)
+    var alerts by androidx.compose.runtime.mutableStateOf(emptyList<TaskAlert>())
+    var today by androidx.compose.runtime.mutableStateOf(LocalDate.now())
+    /** Home (which owns the alerts) is on screen. */
+    var homeShowing by androidx.compose.runtime.mutableStateOf(false)
+    /** How many sheets above Home are drawing the island for it. */
+    var sheets by androidx.compose.runtime.mutableStateOf(0)
+    var onToggle: (TaskEntity) -> Unit = {}
+    var onOpen: (TaskEntity) -> Unit = {}
+}
+
+/** `var island by IslandModeRef` — reads and writes the shared island mode. */
+object IslandModeRef {
+    operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): IslandMode = IslandHost.mode
+    operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, value: IslandMode) {
+        IslandHost.mode = value
+    }
+}
+
+/**
+ * Put this inside a bottom sheet (or dialog) that opens over Home: the island is then drawn in the
+ * sheet's own window, bright and on top, instead of behind its backdrop.
+ */
+@Composable
+fun IslandOverSheet() {
+    if (!IslandHost.homeShowing) return
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        IslandHost.sheets++
+        onDispose { IslandHost.sheets-- }
+    }
+    val host = androidx.compose.ui.platform.LocalView.current
+    val mode = IslandHost.mode
+    androidx.compose.ui.window.Popup(
+        popupPositionProvider = TopCentre,
+        onDismissRequest = { if (IslandHost.mode == IslandMode.OPEN) IslandHost.mode = IslandMode.SETTLE },
+        properties = androidx.compose.ui.window.PopupProperties(
+            focusable = false,
+            dismissOnClickOutside = mode == IslandMode.OPEN,
+            clippingEnabled = false,
+        ),
+    ) {
+        AlertIsland(
+            mode = mode,
+            alerts = IslandHost.alerts,
+            today = IslandHost.today,
+            onMode = { IslandHost.mode = it },
+            onToggle = { IslandHost.onToggle(it) },
+            onOpen = { IslandHost.onOpen(it) },
+            overlay = true,
+            host = host,
+        )
+    }
+}
+
+/** Places a popup at the very top centre of the window it belongs to. */
+private object TopCentre : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: androidx.compose.ui.unit.IntRect,
+        windowSize: androidx.compose.ui.unit.IntSize,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        popupContentSize: androidx.compose.ui.unit.IntSize,
+    ) = androidx.compose.ui.unit.IntOffset((windowSize.width - popupContentSize.width) / 2, 0)
+}
+
 private val IslandBlack = Color(0xFF0B0B0F)
 private val IslandText = Color(0xFFF5F5F7)
 private val IslandMuted = Color(0xFFA1A1AA)
@@ -181,14 +250,18 @@ fun AlertIsland(
     onMode: (IslandMode) -> Unit,
     onToggle: (TaskEntity) -> Unit,
     onOpen: (TaskEntity) -> Unit,
+    /** Drawn in a popup above a sheet: no full-screen backdrop of its own. */
+    overlay: Boolean = false,
+    /** The view whose window owns the status bar right now (the sheet's, when over a sheet). */
+    host: android.view.View? = null,
 ) {
     val haptic = rememberHaptics()
     // Like the phone's own island (e.g. the charging pill): while it's showing, the status bar
     // icons step aside so the island owns the top of the screen; they come back when it closes.
-    val view = androidx.compose.ui.platform.LocalView.current
+    val view = host ?: androidx.compose.ui.platform.LocalView.current
     val showing = mode != IslandMode.HIDDEN
-    androidx.compose.runtime.DisposableEffect(showing) {
-        val window = view.context.findActivity()?.window
+    androidx.compose.runtime.DisposableEffect(showing, view) {
+        val window = view.hostWindow()
         val bars = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
         if (showing && bars != null) {
             bars.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -198,7 +271,7 @@ fun AlertIsland(
             if (showing) bars?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(if (overlay) Modifier else Modifier.fillMaxSize()) {
         // The screen dims smoothly while the panel is open; tapping anywhere outside shrinks the
         // panel back into the pill (like an app window flying back to its icon).
         val scrim by androidx.compose.animation.core.animateFloatAsState(
@@ -206,7 +279,7 @@ fun AlertIsland(
             tween(if (mode == IslandMode.OPEN) 260 else 380),
             label = "scrim",
         )
-        if (scrim > 0.001f) {
+        if (!overlay && scrim > 0.001f) {
             Box(
                 Modifier
                     .fillMaxSize()
@@ -574,6 +647,16 @@ private fun AlertRow(a: TaskAlert, today: LocalDate, is24: Boolean, onToggle: (T
                 .padding(horizontal = 9.dp, vertical = 4.dp),
         )
     }
+}
+
+/** The window a view is drawn in: a dialog's or bottom sheet's own window, else the Activity's. */
+private fun android.view.View.hostWindow(): android.view.Window? {
+    var p: android.view.ViewParent? = parent
+    while (p != null) {
+        if (p is androidx.compose.ui.window.DialogWindowProvider) return p.window
+        p = p.parent
+    }
+    return context.findActivity()?.window
 }
 
 /** The Activity behind a Compose view's context. */

@@ -59,6 +59,15 @@ object Knowledge {
         val asks = strong || raw.endsWith("?") || QUESTION_START.containsMatchIn(plain)
 
         val topic = bestTopic(plain)
+        // "what are my tasks tomorrow", "tell me tomorrow's meetings": the user wants their own
+        // agenda, not the help page about the Upcoming tab — unless they ask how something works.
+        val agenda = parsed is SmartResult.Ask && parsed.question is Question.Tasks &&
+            !(HOW_TO.containsMatchIn(plain) && !Regex("^what (is|are) ").containsMatchIn(plain)) &&
+            // "what is the calendar for", "what are overdue tasks": about the app, when no day is named.
+            !(Regex("^what (is|are) (?!my )").containsMatchIn(plain) && !Regex("\\b(today|tonight|tomorrow|week|monday|tuesday|wednesday|thursday|friday|saturday|sunday|upcoming|next)\\b").containsMatchIn(plain)) &&
+            !Regex("\\b(add|edit|delete|remove|complete|mark|reschedule|move|search|create|make|repeat|change|rename)\\b").containsMatchIn(plain) &&
+            !Regex("\\b(how to|how do i|how can i|how should i|how does|where (do|can|is|are)|why|explain|not (working|showing|syncing)|tab|tabs|screen|page|button|feature|option|setting|settings)\\b").containsMatchIn(plain)
+        if (agenda) return null
         if (topic != null && (strong || (asks && !dataQuestion && !isCommand))) return Result.Help(topic.id, topic.answer)
         if (dataQuestion) return null
 

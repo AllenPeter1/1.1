@@ -137,7 +137,15 @@ fun TasksScreen(
     val assistant = LocalAssistant.current
 
     // The bell's island: a short peek when the app opens with something overdue, and the full list on tap.
-    var island by remember { mutableStateOf(IslandMode.HIDDEN) }
+    // Shared with sheets that open over Home (the assistant), so the island shows on top of them.
+    var island by IslandModeRef
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        IslandHost.homeShowing = true
+        onDispose {
+            IslandHost.homeShowing = false
+            IslandHost.mode = IslandMode.HIDDEN
+        }
+    }
     LaunchedEffect(state.loading, state.alerts.isNotEmpty()) {
         if (!state.loading && state.alerts.isNotEmpty() && !peekedThisLaunch) {
             peekedThisLaunch = true
@@ -316,7 +324,17 @@ fun TasksScreen(
         }
     }
 
-    AlertIsland(
+    androidx.compose.runtime.SideEffect {
+        IslandHost.alerts = state.alerts
+        IslandHost.today = state.today
+        IslandHost.onToggle = { toggle(it) }
+        IslandHost.onOpen = {
+            island = IslandMode.SETTLE
+            editing = it
+        }
+    }
+    // While the assistant (or another sheet) is open, it draws the island itself, above its backdrop.
+    if (IslandHost.sheets == 0) AlertIsland(
         mode = island,
         alerts = state.alerts,
         today = state.today,

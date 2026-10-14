@@ -278,6 +278,8 @@ fun AssistantSheet(
         }
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = c.card) {
+        // The reminders island, drawn above this sheet so it stays bright when a task is added here.
+        com.allenpeter.dailytracker.ui.tasks.IslandOverSheet()
         Column(
             Modifier
                 .fillMaxWidth()
