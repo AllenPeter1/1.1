@@ -39,7 +39,7 @@ class AppContainer(val context: Context) {
     private val database: AppDatabase by lazy { AppDatabase.build(context) }
     val reminderScheduler: ReminderScheduler by lazy { ReminderScheduler(context) }
     val repository: TrackerRepository by lazy { TrackerRepository(database, reminderScheduler, hooks) }
-    val assistant: Assistant by lazy { Assistant(repository, settingsRepository) }
+    val assistant: Assistant by lazy { Assistant(repository, settingsRepository, context) }
     val speaker: com.allenpeter.dailytracker.data.Speaker by lazy { com.allenpeter.dailytracker.data.Speaker(context) }
     val smsCapture: SmsCapture by lazy { SmsCapture(context, repository, settingsRepository) }
 

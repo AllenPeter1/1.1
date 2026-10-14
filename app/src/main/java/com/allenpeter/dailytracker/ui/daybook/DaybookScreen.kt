@@ -129,9 +129,6 @@ fun DaybookScreen(
         if (state.totals.totalCents > 0) {
             item(key = "split") { MoneySplitCard(state) }
         }
-        item(key = "budget") {
-            BudgetCard(state.insight, state.currencyCode, onEdit = { editBudget = true })
-        }
         item(key = "goals") {
             GoalsCard(
                 goals = state.goals,

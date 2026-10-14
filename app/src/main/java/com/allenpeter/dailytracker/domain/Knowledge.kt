@@ -312,8 +312,8 @@ object Knowledge {
         // Money
         t("custom_category", "custom", "Daysum has a fixed set of categories (Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other; and Salary, Freelance, Business, Investment, Gift, Refund for income). Pick the closest one and add a note — notes are searchable."),
         t("category", "category", "Daysum picks the category from your words (\"taxi\" → Transport). If you change it once, Daysum remembers — next time the same word goes to your category. Expenses: Food, Groceries, Transport, Rent, Bills, Shopping, Health, Fun, Subscriptions, Education, Travel, Other."),
-        t("budget_alert", "budget & notification|alert", "Daysum warns you at 80% and again at 100% of your monthly budget."),
-        t("budget", "budget", "Set a monthly budget in Settings → Money → Monthly budget. You get alerts at 80% and 100%. Ask me \"budget left?\" any time."),
+        t("budget_alert", "budget & notification|alert", "Daysum doesn't use budgets or budget alerts. You still get a weekly summary every Sunday, and you can ask me \"how much did I spend this week?\" any time."),
+        t("budget", "budget", "Daysum keeps money simple without budgets. Ask me \"how much did I spend this month?\", see the trend chart in Daybook, or set a savings goal in Daybook → Savings goals."),
         t("balance_meaning", "balance", "Balance is everything you received minus everything you spent, for the period selected in Daybook (this month, 7 days, 30 days or all time). Ask me \"what's my balance?\" for the total."),
         t("chart", "chart", "Daybook's trend chart shows six months: the solid line is spending, the dotted line is income, and the dashed line is your average. Tap a month to see what you saved or overspent."),
         t("multi_currency", "currency & multiple", "Daysum uses one currency at a time. For a payment in another currency, log the amount in your main currency and add the original in the note (e.g. \"USD 20\")."),
@@ -359,7 +359,7 @@ object Knowledge {
         t("delete_task", "delete & task|reminder", "Swipe a task left or right to delete it (tap Undo if it was a mistake). Or open it and tap Delete."),
         t("edit_task", "edit & task|reminder", "Tap any task to open it: change the text, date, reminder, repeat, list, checklist or notes, then save."),
         t("add_task", "add & task", "Type it on Home and press +: \"call bank tomorrow 10am\". Or tap + → Task, or use the mic. Add a time to get a reminder, and \"every Monday\" to repeat it."),
-        t("calendar", "calendar", "The Calendar tab shows your month: dots mark days with tasks or spending. Tap a day to see its tasks and entries. Tap Allow on the calendar card to also see meetings from your phone's calendar (Google, Outlook …) — read-only, nothing leaves your phone."),
+        t("calendar", "calendar", "The Calendar tab shows your month: dots mark days with tasks, spending or calendar events. Tap Allow on the calendar card to see meetings and birthdays from your phone's calendar (Google, Outlook …). Then you can ask me \"when is Darthi's birthday?\" or \"what's on tomorrow?\"."),
         t("search", "search", "Tap the magnifier on Home to search all tasks and Daybook entries by words, notes or amounts."),
         t("preview", "preview", "As you type in the Home box, the line below shows what Daysum understood (\"Expense · AED 15 · Food\" or \"Task · Tomorrow · 10 AM\") before you add it."),
 
@@ -529,12 +529,23 @@ object Knowledge {
     // ---- Looking for a task ----
 
     private fun findTask(t: String): Result? {
-        val m = Regex("^(when is|what time is|when do i have|at what time is|is there|do i have|have i got|did i add|did i set)( a| an| any| my| the)? (.+?)( today| tomorrow| this week| on \\w+)?$").matchEntire(t)
-            ?: return null
-        val what = m.groupValues[3].trim()
-        if (what.isEmpty() || what in setOf("anything", "something", "time", "money", "budget", "balance")) return null
+        val m = Regex(
+            "^(when is|when was|when does|when do i have|what time is|at what time is|what date is|which date is|which day is|what day is|on which day is|" +
+                "tell me when is|is there|do i have|have i got|did i add|did i set)( a| an| any| my| the)? (.+?)( today| tomorrow| this week| on \\w+)?$",
+        ).matchEntire(t)
+        val what = (m?.groupValues?.get(3) ?: birthdayQuery(t))?.trim() ?: return null
+        if (what.isEmpty() || what in setOf("anything", "something", "time", "money", "budget", "balance", "it", "today", "tomorrow")) return null
         if (Regex("\\b(spend|spent|money|budget|balance|income|expense|expenses|task|tasks|plan|plans|todo)\\b").containsMatchIn(what)) return null
-        return Result.FindTask(what)
+        return Result.FindTask(what.removePrefix("the ").removeSuffix(" coming").trim())
+    }
+
+    /** "darthi fresa birthday", "birthday of darthi", "darthi's anniversary date" → the name and occasion. */
+    private fun birthdayQuery(t: String): String? {
+        if (!Regex("\\b(birthday|bday|anniversary|wedding)\\b").containsMatchIn(t)) return null
+        // "buy cake for mom's birthday tomorrow" is a task, not a question.
+        if (Regex("\\d|\\b(today|tomorrow|tonight|next|this|buy|get|call|send|wish|book|order|plan|prepare|celebrate|gift|cake|party|remind|add|set|make)\\b").containsMatchIn(t)) return null
+        return t.replace(Regex("\\b(when|what|which|is|was|the|date|day|of|tell|me|please|on|do|you|know|remind|find)\\b"), " ")
+            .replace(Regex("\\s+"), " ").trim().ifEmpty { null }
     }
 
     // ---- Outside Daysum ----

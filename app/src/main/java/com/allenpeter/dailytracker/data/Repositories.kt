@@ -128,7 +128,7 @@ class SettingsRepository(private val context: Context) {
                 themeMode = p[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
                 period = Period.fromName(p[Keys.period]),
                 accent = p[Keys.accent]?.let { runCatching { Accent.valueOf(it) }.getOrNull() } ?: Accent.BLUE,
-                budgetCents = p[Keys.budget] ?: 0L,
+                budgetCents = 0L, // Daysum no longer uses budgets
                 dailyCheckIn = p[Keys.checkIn] ?: false,
                 checkInMinutes = p[Keys.checkInMinutes] ?: (21 * 60),
                 appLock = p[Keys.appLock] ?: false,

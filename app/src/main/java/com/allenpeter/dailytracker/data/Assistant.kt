@@ -48,6 +48,8 @@ data class AssistantReply(
 class Assistant(
     private val repository: TrackerRepository,
     private val settingsRepository: SettingsRepository,
+    /** For reading the phone's calendar (birthdays, meetings) when the user allowed it. */
+    private val context: android.content.Context? = null,
 ) {
 
     suspend fun handle(
@@ -132,15 +134,49 @@ class Assistant(
                         .format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
                 }?.let { "at $it" },
             ).joinToString(" ").ifEmpty { "with no date" }
+            // Also look in the phone's calendar (birthdays, meetings, holidays) if the user allowed it.
+            val events = context?.let { ctx ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    PhoneCalendar.search(ctx, k.query, today.minusDays(30), today.plusDays(366))
+                }
+            }.orEmpty()
+            // The next occurrence first (a birthday repeats every year), then the most recent one.
+            val upcoming = events.filter { eventDay(it) >= today }.sortedBy { it.start }
+            val shownEvents = (upcoming.ifEmpty { events.sortedByDescending { it.start } }).take(3)
+            val lines = shownEvents.map { eventLine(it, today) } + hits.map { "\u201c${it.text}\u201d is ${whenOf(it)}." }
             val reply = when {
-                hits.isEmpty() -> "I couldn't find a task about \u201c${k.query}\u201d. Want to add it? Say it with a day, like \u201c${k.query} tomorrow 10am\u201d."
-                hits.size == 1 -> "\u201c${hits[0].text}\u201d is ${whenOf(hits[0])}."
-                else -> "I found these:\n" + hits.joinToString("\n") { "• ${it.text} — ${whenOf(it)}" }
+                lines.isEmpty() -> "I couldn't find \u201c${k.query}\u201d in your tasks or calendar. Want to add it? Say it with a day, like \u201c${k.query} tomorrow 10am\u201d."
+                lines.size == 1 -> lines[0]
+                else -> "Here's what I found:\n" + lines.joinToString("\n") { "• $it" }
             }
-            return AssistantReply(heard, reply, AssistantReply.Kind.ANSWER, taskId = hits.singleOrNull()?.id)
+            return AssistantReply(heard, reply, AssistantReply.Kind.ANSWER, taskId = if (events.isEmpty()) hits.singleOrNull()?.id else null)
         }
         val kind = if (k is Knowledge.Result.Gibberish) AssistantReply.Kind.NOT_UNDERSTOOD else AssistantReply.Kind.ANSWER
         return AssistantReply(heard, k.answer, kind, spoken = k.spoken)
+    }
+
+    private fun eventDay(e: PhoneCalendar.Event): LocalDate =
+        java.time.Instant.ofEpochMilli(e.start).atZone(if (e.allDay) java.time.ZoneOffset.UTC else java.time.ZoneId.systemDefault()).toLocalDate()
+
+    /** "Darthi Fresa's Birthday is on Saturday, 24 October — in 10 days." */
+    private fun eventLine(e: PhoneCalendar.Event, today: LocalDate): String {
+        val day = eventDay(e)
+        val date = day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEEE, d MMMM" else "EEEE, d MMMM yyyy", Locale.ENGLISH))
+        val time = if (e.allDay) "" else " at " + java.time.Instant.ofEpochMilli(e.start).atZone(java.time.ZoneId.systemDefault())
+            .toLocalTime().format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+        val days = java.time.temporal.ChronoUnit.DAYS.between(today, day)
+        val rel = when {
+            days == 0L -> "today"
+            days == 1L -> "tomorrow"
+            days > 1 -> "in $days days"
+            days == -1L -> "yesterday"
+            else -> "${-days} days ago"
+        }
+        val verb = if (days < 0) "was" else "is"
+        return when (days) {
+            0L, 1L -> "${e.title} $verb $rel$time ($date)."
+            else -> "${e.title} $verb on $date$time — $rel."
+        }
     }
 
     /** Several things added from one sentence, shown and spoken as one reply with one Undo. */
@@ -283,7 +319,7 @@ class Assistant(
             val spent = repository.spentOnce(today.withDayOfMonth(1).toEpochDay()..today.toEpochDay())
             val b = BudgetStatus.of(s.budgetCents, spent, today)
             when {
-                b == null -> "You haven't set a monthly budget yet. You can add one in Settings."
+                b == null -> "Daysum keeps things simple without budgets. You've spent ${money(spent)} so far this month."
                 b.leftCents >= 0 -> "${money(b.leftCents)} left this month — about ${money(b.perDayCents)} a day."
                 else -> "You're ${money(-b.leftCents)} over this month's budget."
             }
@@ -339,14 +375,27 @@ class Assistant(
         is Question.Tasks -> {
             val open = repository.tasksOn(q.day, includeOpenPast = q.day == today).filter { !it.done }
             val label = if (q.day == today) "today" else Dates.relativeDayLabel(q.day, today).lowercase()
-            when (open.size) {
-                0 -> "Nothing left to do $label. Enjoy it!"
+            val taskText = when (open.size) {
+                0 -> "Nothing left to do $label."
                 1 -> "One task $label: ${open[0].text}."
                 else -> {
                     val names = open.take(5).map { it.text }
                     val list = names.dropLast(1).joinToString(", ") + " and " + names.last()
                     "${open.size} tasks $label: $list" + if (open.size > 5) ", and more." else "."
                 }
+            }
+            // Meetings, birthdays and holidays from the phone's calendar for the same day.
+            val events = context?.let { ctx ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PhoneCalendar.eventsOn(ctx, q.day) }
+            }.orEmpty()
+            if (events.isEmpty()) {
+                if (open.isEmpty()) "Nothing left to do $label. Enjoy it!" else taskText
+            } else {
+                val ev = events.take(5).joinToString(", ") { e ->
+                    if (e.allDay) e.title else e.title + " at " + java.time.Instant.ofEpochMilli(e.start)
+                        .atZone(java.time.ZoneId.systemDefault()).toLocalTime().format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+                }
+                "$taskText\nOn your calendar: $ev."
             }
         }
     }

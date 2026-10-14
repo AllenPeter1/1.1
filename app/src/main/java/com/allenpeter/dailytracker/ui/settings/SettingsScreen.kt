@@ -248,11 +248,6 @@ fun SettingsScreen() {
         GroupTitle("Money")
         SettingsCard(padded = false) {
             SettingRow(Icons.Rounded.CurrencyExchange, "Currency", currencyLabel(s.currencyCode)) { dialog = SettingsDialog.CURRENCY }
-            SettingRow(
-                Icons.Rounded.Savings,
-                "Monthly budget",
-                if (s.budgetCents > 0) Money.format(s.budgetCents, s.currencyCode) + " a month" else "Not set — tap to add one",
-            ) { dialog = SettingsDialog.BUDGET }
         }
 
         // ---- Smart features (always on; only SMS needs a one-time permission) ----
@@ -492,15 +487,7 @@ fun SettingsScreen() {
                 dialog = SettingsDialog.NONE
             },
         )
-        SettingsDialog.BUDGET -> BudgetDialog(
-            currencyCode = cur.currencyCode,
-            currentCents = cur.budgetCents,
-            onDismiss = { dialog = SettingsDialog.NONE },
-            onSave = {
-                vm.setBudget(it)
-                dialog = SettingsDialog.NONE
-            },
-        )
+        SettingsDialog.BUDGET -> Unit
         SettingsDialog.CHECK_IN_TIME -> TimePickerSheet(
             initial = cur.checkInTime,
             title = "Daily check-in time",

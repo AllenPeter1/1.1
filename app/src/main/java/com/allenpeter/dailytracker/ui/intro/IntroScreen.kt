@@ -282,7 +282,7 @@ private fun Setup(defaultCurrency: String, onFinished: (String, Long) -> Unit) {
             Spacer(Modifier.height(24.dp))
             Text("Make it yours", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
             Text(
-                "Three quick choices. You can change any of them later in Settings.",
+                "Two quick choices. You can change any of them later in Settings.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -293,13 +293,6 @@ private fun Setup(defaultCurrency: String, onFinished: (String, Long) -> Unit) {
                 value = "${Money.currencyOrDefault(currency).currencyCode} · ${Money.currencyOrDefault(currency).getDisplayName(Locale.getDefault())}",
                 done = true,
                 onClick = { pickCurrency = true },
-            )
-            SetupRow(
-                icon = Icons.Rounded.Savings,
-                title = "Monthly budget (optional)",
-                value = if (budget > 0) Money.format(budget, currency) + " a month" else "Tap to set a spending limit",
-                done = budget > 0,
-                onClick = { editBudget = true },
             )
             SetupRow(
                 icon = Icons.Rounded.NotificationsActive,
@@ -315,7 +308,7 @@ private fun Setup(defaultCurrency: String, onFinished: (String, Long) -> Unit) {
             Spacer(Modifier.height(4.dp))
             Feature(Icons.Rounded.TaskAlt, "Tasks with reminders and repeats")
             Feature(Icons.Rounded.CalendarMonth, "A calendar of what you did and spent")
-            Feature(Icons.Rounded.Savings, "A Daybook with budget and insights")
+            Feature(Icons.Rounded.Savings, "A Daybook with goals and insights")
         }
         PrimaryButton(
             text = "Start using Daysum",

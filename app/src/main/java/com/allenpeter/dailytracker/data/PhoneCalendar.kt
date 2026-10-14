@@ -106,6 +106,51 @@ object PhoneCalendar {
             }
         }
 
+    /**
+     * Events whose title contains the words of [query] ("darthi fresa birthday"), from [from] to
+     * [to], best matches first — so the assistant can answer "when is Darthi's birthday?".
+     */
+    fun search(context: Context, query: String, from: LocalDate, to: LocalDate): List<Event> {
+        if (!canRead(context)) return emptyList()
+        val words = query.lowercase().split(Regex("[^\\p{L}\\p{N}]+"))
+            .map { it.removeSuffix("'s").removeSuffix("s") }
+            .filter { it.length >= 3 && it !in SEARCH_SKIP }
+        if (words.isEmpty()) return emptyList()
+        val zone = ZoneId.systemDefault()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, from.atStartOfDay(zone).toInstant().toEpochMilli())
+            ContentUris.appendId(it, to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
+        }.build()
+        val cols = arrayOf(
+            CalendarContract.Instances.EVENT_ID,
+            CalendarContract.Instances.TITLE,
+            CalendarContract.Instances.BEGIN,
+            CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.DISPLAY_COLOR,
+            CalendarContract.Instances.EVENT_LOCATION,
+            CalendarContract.Instances.VISIBLE,
+        )
+        val scored = ArrayList<Pair<Event, Int>>()
+        runCatching {
+            context.contentResolver.query(uri, cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.getInt(7) == 0) continue
+                    val title = c.getString(1)?.ifBlank { null } ?: continue
+                    val low = title.lowercase()
+                    val hits = words.count { low.contains(it) }
+                    if (hits == 0) continue
+                    scored += Event(c.getLong(0), title, c.getLong(2), c.getLong(3), c.getInt(4) == 1, c.getInt(5), c.getString(6)?.ifBlank { null }) to hits
+                }
+            }
+        }
+        val best = scored.maxOfOrNull { it.second } ?: return emptyList()
+        // Keep only the strongest matches (all words if any event has them all).
+        return dedupe(scored.filter { it.second == best }.map { it.first })
+    }
+
+    private val SEARCH_SKIP = setOf("the", "and", "for", "with", "when", "what", "day", "date", "event", "meeting", "today", "tomorrow", "this", "next", "week", "time")
+
     /** Days in [from]..[to] that have at least one event, for the dots on the month grid. */
     fun eventDays(context: Context, from: LocalDate, to: LocalDate): Set<LocalDate> {
         if (!canRead(context)) return emptySet()

@@ -365,18 +365,18 @@ private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, o
     ) {
         // Top row: the date, set out like a calendar page, with the bell and search.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SkyIcon(hour = hour, size = 48.dp)
+            SkyIcon(hour = hour, size = 56.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "$weekday, $dayMonth" }) {
                 Text(
                     weekday,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
                 )
                 Text(
                     dayMonth,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                 )
