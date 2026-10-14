@@ -161,6 +161,11 @@ fun TasksScreen(
         vm.seenAlerts = ids
     }
     LaunchedEffect(island) {
+        if (island == IslandMode.SETTLE) {
+            // Just closed: show the pill briefly, then tuck it away.
+            kotlinx.coroutines.delay(1_300)
+            island = IslandMode.HIDDEN
+        }
         if (island == IslandMode.PEEK) {
             kotlinx.coroutines.delay(4_500)
             island = IslandMode.HIDDEN
@@ -190,7 +195,7 @@ fun TasksScreen(
                 state = state,
                 onSearch = onSearch,
                 ringKey = ringKey,
-                onBell = { island = if (island == IslandMode.OPEN) IslandMode.HIDDEN else IslandMode.OPEN },
+                onBell = { island = if (island == IslandMode.OPEN) IslandMode.SETTLE else IslandMode.OPEN },
             )
         }
         item(key = "hero") { HeroCard(state, onOpenDaybook) }
@@ -318,7 +323,7 @@ fun TasksScreen(
         onMode = { island = it },
         onToggle = { toggle(it) },
         onOpen = {
-            island = IslandMode.HIDDEN
+            island = IslandMode.SETTLE
             editing = it
         },
     )

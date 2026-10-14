@@ -66,7 +66,7 @@ fun GoalsCard(
     var creating by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addingId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var party by androidx.compose.runtime.remember { mutableStateOf<Triple<String, String, Boolean>?>(null) }
+    var party by androidx.compose.runtime.remember { mutableStateOf<Party?>(null) }
     val c = Tracker.colors
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -162,24 +162,33 @@ fun GoalsCard(
                 // Money in the piggy bank: a short coin-drop animation, and a big one when the goal is reached.
                 if (delta > 0) {
                     party = if (updated.done && !g.done) {
-                        Triple("Goal reached! 🎉", "You saved ${Money.format(updated.savedCents, currency)} for ${updated.name}. Great saving!", true)
+                        Party("Goal reached! 🎉", "You saved ${Money.format(updated.savedCents, currency)} for ${updated.name}. Great saving!", reached = true)
                     } else {
-                        Triple(
+                        Party(
                             "+${Money.format(delta, currency)} saved",
                             "${updated.name} · ${(updated.fraction * 100).toInt()}% there" +
                                 if (!updated.done) " · ${Money.format(updated.leftCents, currency)} to go" else "",
-                            false,
                         )
                     }
+                } else if (delta < 0) {
+                    val taken = g.savedCents - updated.savedCents
+                    party = Party(
+                        "−${Money.format(taken, currency)} taken out",
+                        if (updated.savedCents == 0L) "${updated.name} · the piggy bank is empty now"
+                        else "${updated.name} · ${Money.format(updated.savedCents, currency)} still saved · ${(updated.fraction * 100).toInt()}%",
+                        withdraw = true,
+                    )
                 }
             },
         )
     }
 
-    party?.let { (title, subtitle, reached) ->
-        SavingsCelebration(title = title, subtitle = subtitle, reached = reached, onDone = { party = null })
+    party?.let { p ->
+        SavingsCelebration(title = p.title, subtitle = p.subtitle, reached = p.reached, withdraw = p.withdraw, onDone = { party = null })
     }
 }
+
+private data class Party(val title: String, val subtitle: String, val reached: Boolean = false, val withdraw: Boolean = false)
 
 @Composable
 private fun GoalDialog(

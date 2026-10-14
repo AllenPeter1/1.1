@@ -50,6 +50,8 @@ private val Gold = Color(0xFFFFC53D)
 private val GoldDark = Color(0xFFE09B00)
 private val PiggyTop = Color(0xFF34D399)
 private val PiggyBottom = Color(0xFF0B7F57)
+private val OutTop = Color(0xFFFBBF24)
+private val OutBottom = Color(0xFFC2410C)
 private val Confetti = listOf(Color(0xFFFFC53D), Color(0xFF34D399), Color(0xFF60A5FA), Color(0xFFF472B6), Color(0xFFA78BFA))
 
 /**
@@ -58,7 +60,13 @@ private val Confetti = listOf(Color(0xFFFFC53D), Color(0xFF34D399), Color(0xFF60
  * tick, a ring bursts out with confetti, and the user taps "Awesome!".
  */
 @Composable
-fun SavingsCelebration(title: String, subtitle: String, reached: Boolean, onDone: () -> Unit) {
+fun SavingsCelebration(
+    title: String,
+    subtitle: String,
+    reached: Boolean,
+    onDone: () -> Unit,
+    withdraw: Boolean = false,
+) {
     val t = remember { Animatable(0f) }
     val haptic = rememberHaptics()
     LaunchedEffect(Unit) {
@@ -69,6 +77,15 @@ fun SavingsCelebration(title: String, subtitle: String, reached: Boolean, onDone
         }
     }
     LaunchedEffect(Unit) {
+        if (withdraw) {
+            // A light tick as each coin leaves the piggy bank.
+            for (i in 0 until COINS) {
+                val at = (outStart(i) * 1600).toLong()
+                delay(if (i == 0) at else (OUT_GAP * 1600).toLong())
+                haptic.tick()
+            }
+            return@LaunchedEffect
+        }
         delay(450)
         haptic.success()
         if (reached) {
@@ -117,14 +134,23 @@ fun SavingsCelebration(title: String, subtitle: String, reached: Boolean, onDone
                     // The piggy bank pops in, then squashes a little each time a coin lands.
                     val appear = (v / 0.18f).coerceIn(0f, 1f)
                     val pop = backOut(appear)
-                    val landings = List(COINS) { coinStart(it) + COIN_FALL }
+                    val landings = List(COINS) { if (withdraw) outStart(it) else coinStart(it) + COIN_FALL }
                     val bump = landings.maxOf { (1f - abs(v - it) / 0.035f).coerceIn(0f, 1f) }
+                    // Taking money out: the piggy tips and shakes a coin out each time.
+                    val tilt = if (withdraw) {
+                        val shake = landings.maxOf { (1f - abs(v - it) / 0.05f).coerceIn(0f, 1f) }
+                        val lean = (((v - 0.1f) / 0.1f).coerceIn(0f, 1f) - ((v - 0.68f) / 0.12f).coerceIn(0f, 1f))
+                        lean * -14f + shake * sin(v * 120f) * 7f
+                    } else 0f
                     Box(
                         Modifier
                             .size(136.dp)
-                            .scale(pop * (1f - bump * 0.09f))
+                            .rotate(tilt)
+                            .scale(pop * (if (withdraw) 1f + bump * 0.06f else 1f - bump * 0.09f))
                             .clip(CircleShape)
-                            .background(Brush.verticalGradient(listOf(PiggyTop, PiggyBottom))),
+                            .background(
+                                Brush.verticalGradient(if (withdraw) listOf(OutTop, OutBottom) else listOf(PiggyTop, PiggyBottom)),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.Rounded.Savings, contentDescription = null, tint = Color.White, modifier = Modifier.size(76.dp))
@@ -146,8 +172,29 @@ fun SavingsCelebration(title: String, subtitle: String, reached: Boolean, onDone
                         }
                     }
 
+                    // Taking out: coins pop out of the slot and arc away, fading.
+                    if (withdraw) for (i in 0 until COINS) {
+                        val start = outStart(i)
+                        val p = ((v - start) / COIN_OUT).coerceIn(0f, 1f)
+                        if (v < start || p >= 1f) continue
+                        val dir = if (i % 2 == 0) 1f else -1f
+                        val spread = 1f + (i % 3) * 0.35f
+                        val x = dir * spread * 70f * p
+                        val y = -50f - 150f * p + 170f * p * p // up, then curving down
+                        Box(
+                            Modifier
+                                .offset(x = x.dp, y = y.dp)
+                                .size(28.dp)
+                                .rotate(dir * p * 300f)
+                                .scale(0.7f + p * 0.3f)
+                                .alpha(1f - (p - 0.55f).coerceAtLeast(0f) / 0.45f)
+                                .clip(CircleShape)
+                                .background(Brush.radialGradient(listOf(Gold, GoldDark)))
+                                .border(2.dp, Color(0xFFFFE08A), CircleShape),
+                        )
+                    }
                     // Coins dropping into the slot on top of the piggy bank.
-                    for (i in 0 until COINS) {
+                    if (!withdraw) for (i in 0 until COINS) {
                         val start = coinStart(i)
                         val p = ((v - start) / COIN_FALL).coerceIn(0f, 1f)
                         if (v < start || p >= 1f) continue
@@ -196,6 +243,9 @@ fun SavingsCelebration(title: String, subtitle: String, reached: Boolean, onDone
 private const val COINS = 5
 private const val COIN_FALL = 0.14f
 private fun coinStart(i: Int) = 0.12f + i * 0.075f
+private const val COIN_OUT = 0.3f
+private const val OUT_GAP = 0.07f
+private fun outStart(i: Int) = 0.2f + i * OUT_GAP
 
 /** Overshoots a little, then settles — a playful "pop". */
 private fun backOut(x: Float): Float {

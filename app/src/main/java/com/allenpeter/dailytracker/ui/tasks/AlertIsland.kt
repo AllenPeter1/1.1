@@ -85,7 +85,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
-enum class IslandMode { HIDDEN, PEEK, OPEN }
+/**
+ * HIDDEN: nothing. PEEK: the small pill (a few seconds after opening the app).
+ * OPEN: the full panel. SETTLE: the panel has just shrunk back into the pill, which then tucks
+ * itself away into the camera a moment later — never a sudden disappearance.
+ */
+enum class IslandMode { HIDDEN, PEEK, OPEN, SETTLE }
 
 /** The island peeks only once per app start, not every time Home is shown. */
 internal var peekedThisLaunch = false
@@ -194,15 +199,28 @@ fun AlertIsland(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        // Tap anywhere outside to close the open island.
-        if (mode == IslandMode.OPEN) {
+        // The screen dims smoothly while the panel is open; tapping anywhere outside shrinks the
+        // panel back into the pill (like an app window flying back to its icon).
+        val scrim by androidx.compose.animation.core.animateFloatAsState(
+            if (mode == IslandMode.OPEN) 0.32f else 0f,
+            tween(if (mode == IslandMode.OPEN) 260 else 380),
+            label = "scrim",
+        )
+        if (scrim > 0.001f) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.25f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        onMode(IslandMode.HIDDEN)
-                    },
+                    .background(Color.Black.copy(alpha = scrim))
+                    .then(
+                        if (mode == IslandMode.OPEN) {
+                            Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                                haptic.tick()
+                                onMode(IslandMode.SETTLE)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
         // Where the front camera is: most phones have a punch-hole in the middle of the top edge.
@@ -226,15 +244,27 @@ fun AlertIsland(
         AnimatedVisibility(
             visible = showing,
             enter = scaleIn(spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.35f, transformOrigin = TransformOrigin(0.5f, 0.5f)) + fadeIn(tween(120)),
-            exit = scaleOut(tween(200), targetScale = 0.35f, transformOrigin = TransformOrigin(0.5f, 0.5f)) + fadeOut(tween(160)),
+            // Tucks back into the camera: narrows and fades at the top centre.
+            exit = scaleOut(tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing), targetScale = 0.2f, transformOrigin = TransformOrigin(0.5f, 0.3f)) +
+                fadeOut(tween(260, delayMillis = 60)),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = islandTop, start = 10.dp, end = 10.dp),
         ) {
             Box(Modifier.offset(x = if (open) 0.dp else holeShift).clip(RoundedCornerShape(radius)).background(IslandBlack)) {
                 AnimatedContent(
                     targetState = open,
                     transitionSpec = {
-                        (fadeIn(tween(200, delayMillis = 120)) togetherWith fadeOut(tween(80)))
-                            .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow) })
+                        if (targetState) {
+                            // Opening: the black pill stretches down and out, then the list fades in.
+                            (fadeIn(tween(220, delayMillis = 140)) + scaleIn(tween(320, delayMillis = 80), initialScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f)))
+                                .togetherWith(fadeOut(tween(90)))
+                                .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow) })
+                        } else {
+                            // Closing: the list fades and shrinks upward while the black shape
+                            // collapses smoothly back into the pill.
+                            (fadeIn(tween(180, delayMillis = 260)))
+                                .togetherWith(fadeOut(tween(140)) + scaleOut(tween(260), targetScale = 0.85f, transformOrigin = TransformOrigin(0.5f, 0f)))
+                                .using(androidx.compose.animation.SizeTransform(clip = true) { _, _ -> spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessLow) })
+                        }
                     },
                     contentAlignment = Alignment.TopCenter,
                     label = "island",
@@ -245,7 +275,10 @@ fun AlertIsland(
                             today = today,
                             // Keep the panel's text below the camera; the camera sits inside the black top.
                             topClear = centredHole?.let { (it.bottom - islandTop - 10.dp).coerceAtLeast(0.dp) } ?: 0.dp,
-                            onClose = { onMode(IslandMode.HIDDEN) },
+                            onClose = {
+                                haptic.tick()
+                                onMode(IslandMode.SETTLE)
+                            },
                             onToggle = {
                                 haptic.success()
                                 onToggle(it)
