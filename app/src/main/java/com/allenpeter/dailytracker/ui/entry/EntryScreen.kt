@@ -174,7 +174,7 @@ fun EntryScreen(onDone: () -> Unit) {
             val ctxForCurrencies = androidx.compose.ui.platform.LocalContext.current
             val currencies = remember(state.currencyCode) {
                 com.allenpeter.dailytracker.data.MyCurrencies.all(ctxForCurrencies, state.currencyCode)
-                    .let { if (state.entryCurrency != null && state.entryCurrency !in it) it + state.entryCurrency else it }
+                    .let { list -> val ec = state.entryCurrency; if (ec != null && ec !in list) list + ec else list }
             }
             if (currencies.size > 1 && state.category != com.allenpeter.dailytracker.domain.Categories.TRANSFER) {
                 Row(

@@ -68,10 +68,12 @@ class Assistant(
         if (heard.length > 40) {
             BankSms.parse(heard, currency)?.let { sms ->
                 // Paid in another currency: convert with the remembered (or estimated) rate.
-                val ownOther = sms.currency != null && sms.currency != currency && context != null &&
-                    sms.currency in MyCurrencies.extras(context)
+                // `context` here is the follow-up question; the Android context is this.context.
+                val android = this.context
+                val ownOther = sms.currency != null && sms.currency != currency && android != null &&
+                    sms.currency in MyCurrencies.extras(android)
                 val foreign = sms.currency != null && sms.currency != currency && !ownOther
-                val rate = if (foreign && context != null) FxStore.rate(context, sms.currency!!, currency) else null
+                val rate = if (foreign && android != null) FxStore.rate(android, sms.currency!!, currency) else null
                 val cents = rate?.let { com.allenpeter.dailytracker.domain.FxRates.convert(sms.amountCents, it.value) } ?: sms.amountCents
                 val original = if (foreign) "${sms.currency} ${Money.plain(sms.amountCents)}" +
                     (rate?.let { " @ " + com.allenpeter.dailytracker.domain.FxRates.rateText(it.value) } ?: "") else null
