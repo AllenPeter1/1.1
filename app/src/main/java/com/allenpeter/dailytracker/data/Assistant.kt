@@ -321,8 +321,9 @@ class Assistant(
             if (total == 0L) "You haven't spent anything$on ${q.period.label}." else "You spent ${money(total)}$on ${q.period.label}."
         }
         is Question.Earned -> {
-            val total = repository.earnedOnce(q.period.range(today))
-            if (total == 0L) "No income logged ${q.period.label}." else "You received ${money(total)} ${q.period.label}."
+            val total = if (q.category != null) repository.earnedIn(q.category, q.period.range(today)) else repository.earnedOnce(q.period.range(today))
+            val from = q.category?.let { " from ${short(TxType.INCOME, it)}" } ?: ""
+            if (total == 0L) "No income$from logged ${q.period.label}." else "You received ${money(total)}$from ${q.period.label}."
         }
         Question.Balance -> "Your balance is ${money(repository.balanceOnce())} — everything in minus everything out."
         Question.BudgetLeft -> {

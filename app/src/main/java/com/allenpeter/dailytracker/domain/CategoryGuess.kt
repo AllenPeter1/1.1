@@ -45,6 +45,7 @@ object CategoryGuess {
             "travel", "travelling", "flight", "flights", "ticket", "hotel", "airbnb", "visa", "emirates", "flydubai", "air arabia", "etihad",
             "indigo", "air india", "booking.com", "makemytrip", "trip", "holiday",
         ),
+        "Loan" to listOf("loan", "emi", "installment", "instalment", "repayment", "mortgage", "car loan", "personal loan"),
     )
 
     private val incomeWords: List<Pair<String, List<String>>> = listOf(
@@ -54,6 +55,7 @@ object CategoryGuess {
         "Investment" to listOf("dividend", "interest", "investment", "profit", "stocks", "mutual fund"),
         "Gift" to listOf("gift", "eidi", "birthday money"),
         "Refund" to listOf("refund", "cashback", "returned", "reversal", "reimbursement"),
+        "Loan" to listOf("loan", "borrowed", "loan amount", "loan disbursed", "disbursed"),
     )
 
     fun guess(type: TxType, text: String): String {

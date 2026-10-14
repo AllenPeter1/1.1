@@ -171,6 +171,9 @@ interface TxDao {
     @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun earned(fromDay: Long, toDay: Long): Long
 
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND category = :category AND currency IS NULL AND epochDay BETWEEN :fromDay AND :toDay")
+    suspend fun earnedIn(category: String, fromDay: Long, toDay: Long): Long
+
     @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL")
     suspend fun balanceOnce(): Long
 

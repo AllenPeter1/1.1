@@ -143,8 +143,10 @@ class DaybookTest {
     }
 
     @Test fun categories() {
-        assertEquals(12, Categories.expense.size)
-        assertEquals(7, Categories.income.size)
+        assertEquals(13, Categories.expense.size)
+        assertEquals(8, Categories.income.size)
+        assertEquals("Loan", CategoryGuess.guess(TxType.EXPENSE, "car loan emi"))
+        assertEquals("Loan", CategoryGuess.guess(TxType.INCOME, "personal loan"))
         assertEquals("Salary", Categories.find(TxType.INCOME, "Salary").name)
         assertEquals("other", Categories.find(TxType.EXPENSE, "Pets").iconKey)
         assertEquals(TxType.EXPENSE, TxType.fromName(null))

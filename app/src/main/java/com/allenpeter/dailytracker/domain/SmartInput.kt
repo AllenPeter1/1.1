@@ -65,7 +65,7 @@ enum class AskPeriod(val label: String, val heading: String) {
 
 sealed interface Question {
     data class Spent(val period: AskPeriod, val category: String?) : Question
-    data class Earned(val period: AskPeriod) : Question
+    data class Earned(val period: AskPeriod, val category: String? = null) : Question
     data object Balance : Question
     data object BudgetLeft : Question
     /**
@@ -369,6 +369,12 @@ object SmartInput {
         val reportLike = !taskLike && !FUTURE_HINT.containsMatchIn(q) &&
             (REPORT.containsMatchIn(q) || TOP.containsMatchIn(q) || COMPARE.containsMatchIn(q))
         val asks = startsAsQuestion || q.endsWith("?") || low.trim().endsWith("?") || reportLike
+        // "loan expenses this month", "food spending", "rent payments last month": a question about money.
+        if (!asks && !Regex("\\d").containsMatchIn(q) &&
+            Regex("^(my |the |all )?[a-z &]+ (expenses?|spending|spends|payments?)( (this|last|so far|today|yesterday)\\b.*)?$").matches(q)
+        ) {
+            categoryIn(q)?.let { return Question.Spent(periodIn(q) ?: AskPeriod.MONTH, it) }
+        }
         // "tomorrow's meetings", "upcoming tasks", "my schedule this week" — no question word needed.
         if (!asks && AGENDA_SHORT.matches(q)) return agenda(q, today)
         // "when is my next meeting?", "is there any meeting tomorrow", "am I free on Friday"
@@ -383,8 +389,9 @@ object SmartInput {
             REPORT.containsMatchIn(q) && !taskLike -> Question.Summary(p ?: AskPeriod.WEEK)
             Regex("\\bbudget\\b").containsMatchIn(q) -> Question.BudgetLeft
             Regex("\\bbalance\\b|\\bhow much (money )?(do i have|is left|have i got)\\b").containsMatchIn(q) -> Question.Balance
-            Regex("\\b(earn|earned|income|receive|received|made)\\b").containsMatchIn(q) -> Question.Earned(p ?: AskPeriod.MONTH)
-            Regex("\\b(spend|spent|spending|expenses?|cost)\\b").containsMatchIn(q) -> Question.Spent(p ?: AskPeriod.TODAY, categoryIn(q))
+            Regex("\\b(earn|earned|income|receive|received|made)\\b").containsMatchIn(q) ->
+                Question.Earned(p ?: AskPeriod.MONTH, CategoryGuess.guess(TxType.INCOME, q).takeIf { it != "Other" })
+            Regex("\\b(spend|spent|spending|expenses?|cost|payments?)\\b").containsMatchIn(q) -> categoryIn(q).let { cat -> Question.Spent(p ?: if (cat != null) AskPeriod.MONTH else AskPeriod.TODAY, cat) }
             // "how much on transport this month?"
             Regex("^how much\\b").containsMatchIn(q) && categoryIn(q) != null -> Question.Spent(p ?: AskPeriod.MONTH, categoryIn(q))
             AGENDA.containsMatchIn(q) && agenda(q, today) != null -> agenda(q, today)
@@ -542,7 +549,7 @@ object SmartInput {
     }.getOrNull()?.takeIf { it > 0 }
 
     private val EXPENSE_VERB = Regex("\\b(spent|spend|paid|pay for|bought|cost|costs|purchased|expense|lost|gave)\\b")
-    private val INCOME_VERB = Regex("\\b(salary|received|receive|earned|earn|income|credited|bonus|refund|cashback|sold|got paid|freelance|dividend)\\b|\\bgot\\b.*\\bfrom\\b")
+    private val INCOME_VERB = Regex("\\b(salary|received|receive|earned|earn|income|credited|bonus|refund|cashback|sold|got paid|freelance|dividend|borrowed)\\b|\\bgot\\b.*\\bfrom\\b")
     private val TASK_VERB = Regex(
         "^(call|email|mail|text|message|whatsapp|meet|meeting|visit|book|buy|pick|pickup|drop|send|finish|submit|clean|fix|check|read|write|" +
             "prepare|renew|cancel|ask|schedule|plan|go|take|bring|return|collect|order|apply|pay|study|learn|practice|wash|cook|water|feed|update|review)\\b",

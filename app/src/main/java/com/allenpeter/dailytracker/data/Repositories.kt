@@ -480,6 +480,7 @@ class TrackerRepository(
     suspend fun spentOnce(range: LongRange): Long = txs.spent(range.first, range.last)
     suspend fun spentIn(category: String, range: LongRange): Long = txs.spentIn(category, range.first, range.last)
     suspend fun earnedOnce(range: LongRange): Long = txs.earned(range.first, range.last)
+    suspend fun earnedIn(category: String, range: LongRange): Long = txs.earnedIn(category, range.first, range.last)
     suspend fun balanceOnce(): Long = txs.balanceOnce()
     suspend fun tasksOn(day: LocalDate, includeOpenPast: Boolean): List<TaskEntity> = tasks.onDay(day.toEpochDay(), includeOpenPast)
     suspend fun tasksDoneBetween(range: LongRange): Int = tasks.doneBetween(range.first, range.last)

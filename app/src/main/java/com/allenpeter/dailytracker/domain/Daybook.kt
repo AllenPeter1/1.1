@@ -31,6 +31,8 @@ object Categories {
         Category("Subscriptions", 0xFF3E4784, "subscription", "Subs"),
         Category("Education", 0xFF175CD3, "school"),
         Category("Travel", 0xFF067647, "travel"),
+        /** EMI / loan repayment. */
+        Category("Loan", 0xFF8A5300, "bank"),
         Category("Other", 0xFF5D6679, "other"),
     )
 
@@ -41,6 +43,8 @@ object Categories {
         Category("Investment", 0xFFB54708, "investment"),
         Category("Gift", 0xFFC11574, "gift"),
         Category("Refund", 0xFF0E7090, "refund"),
+        /** A loan received (money borrowed). */
+        Category("Loan", 0xFF8A5300, "bank"),
         Category("Other", 0xFF5D6679, "other"),
     )
 
