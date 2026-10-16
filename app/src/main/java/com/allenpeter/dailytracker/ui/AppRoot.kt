@@ -79,6 +79,7 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
+import com.allenpeter.dailytracker.ui.tour.tourTarget
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -178,6 +179,9 @@ fun AppRoot(
 
     // ---- Assistant: typed quick add, voice, shared / pasted SMS ----
     val context = LocalContext.current
+    // The hands-on tour (first run, or Settings → Take the tour).
+    val tour = remember { com.allenpeter.dailytracker.ui.tour.TourState.create(context) }
+    LaunchedEffect(Unit) { tour.startIfPending() }
     val assistantVm = appViewModel { c, _ -> AssistantViewModel(c) }
     val chat by assistantVm.chat.collectAsStateWithLifecycle()
     val thinking by assistantVm.thinking.collectAsStateWithLifecycle()
@@ -266,6 +270,7 @@ fun AppRoot(
         LocalMessenger provides messenger,
         LocalCelebrate provides celebrate,
         LocalAssistant provides assistantController,
+        com.allenpeter.dailytracker.ui.tour.LocalTour provides tour,
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             NavHost(
@@ -338,8 +343,14 @@ fun AppRoot(
             ) {
                 FloatingNav(
                     currentRoute = currentRoute,
-                    onTab = { navController.navigateTab(it) },
-                    onAdd = { showChooser = true },
+                    onTab = {
+                        tour.tapped(tourIdOf(it))
+                        navController.navigateTab(it)
+                    },
+                    onAdd = {
+                        tour.tapped(com.allenpeter.dailytracker.ui.tour.TourIds.PLUS)
+                        showChooser = true
+                    },
                 )
             }
 
@@ -353,7 +364,7 @@ fun AppRoot(
                     .navigationBarsPadding()
                     .padding(end = 20.dp, bottom = 104.dp),
             ) {
-                AskAiButton(onClick = assistantController.open)
+                AskAiButton(onClick = assistantController.open, modifier = Modifier.tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.ASK))
             }
 
             SnackbarHost(
@@ -365,19 +376,27 @@ fun AppRoot(
             )
 
             CelebrationOverlay(celebration, onFinished = { celebration = null })
+
+            if (tour.active) com.allenpeter.dailytracker.ui.tour.TourOverlay(tour)
         }
 
         if (showChooser) {
             AddChooser(
                 dayLabel = Dates.relativeDayLabel(targetDay(), LocalDate.now()),
-                onDismiss = { showChooser = false },
+                explain = tour.explainChooser,
+                onDismiss = {
+                    showChooser = false
+                    tour.explainChooser = false
+                },
                 onTask = {
                     showChooser = false
+                    tour.explainChooser = false
                     newTaskDay = targetDay().toEpochDay()
                 },
 
                 onMoney = { type ->
                     showChooser = false
+                    tour.explainChooser = false
                     val day = targetDay().let { if (it.isAfter(LocalDate.now())) LocalDate.now() else it }
                     navController.navigate(Routes.newEntry(day, type))
                 },
@@ -512,14 +531,15 @@ private fun FloatingNav(currentRoute: String?, onTab: (String) -> Unit, onAdd: (
                 .border(1.dp, c.line, shape),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            leftTabs.forEach { NavItem(it, currentRoute == it.route, Modifier.weight(1f)) { onTab(it.route) } }
+            leftTabs.forEach { NavItem(it, currentRoute == it.route, Modifier.weight(1f).tourTarget(tourIdOf(it.route))) { onTab(it.route) } }
             Spacer(Modifier.weight(1f))
-            rightTabs.forEach { NavItem(it, currentRoute == it.route, Modifier.weight(1f)) { onTab(it.route) } }
+            rightTabs.forEach { NavItem(it, currentRoute == it.route, Modifier.weight(1f).tourTarget(tourIdOf(it.route))) { onTab(it.route) } }
         }
         val plusPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         Box(
             Modifier
                 .offset(y = (-26).dp)
+                .tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.PLUS)
                 .pressScale(plusPress)
                 .size(60.dp)
                 .shadow(10.dp, CircleShape, spotColor = MaterialTheme.colorScheme.primary)
@@ -543,7 +563,7 @@ private fun FloatingNav(currentRoute: String?, onTab: (String) -> Unit, onAdd: (
 
 /** Floating "Ask AI" pill that opens the same Daysum assistant chat. */
 @Composable
-private fun AskAiButton(onClick: () -> Unit) {
+private fun AskAiButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val primary = MaterialTheme.colorScheme.primary
     val glow = androidx.compose.animation.core.rememberInfiniteTransition(label = "ai")
     val shine by glow.animateFloat(
@@ -554,7 +574,7 @@ private fun AskAiButton(onClick: () -> Unit) {
     )
     val shape = RoundedCornerShape(26.dp)
     Row(
-        Modifier
+        modifier
             .shadow(12.dp, shape, spotColor = primary)
             .clip(shape)
             .background(
@@ -602,6 +622,7 @@ private fun NavItem(tab: Tab, selected: Boolean, modifier: Modifier, onClick: ()
 @Composable
 private fun AddChooser(
     dayLabel: String,
+    explain: Boolean,
     onDismiss: () -> Unit,
     onTask: () -> Unit,
     onMoney: (TxType) -> Unit,
@@ -618,6 +639,20 @@ private fun AddChooser(
         ) {
             Text("What do you want to add?", style = MaterialTheme.typography.titleLarge)
             Text("For $dayLabel", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (explain) {
+                // Last step of the tour: what each choice means.
+                Text(
+                    "Task = something to do, with a reminder. Expense = money you spent. Income = money you got. " +
+                        "Pick one to add your first — that's the tour done!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(12.dp),
+                )
+            }
             ChoiceCard(
                 icon = Icons.Rounded.TaskAlt,
                 title = "Task",
@@ -692,6 +727,13 @@ private fun ChoiceCard(
         }
         if (!compact) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = tint)
     }
+}
+
+private fun tourIdOf(route: String): String = when (route) {
+    Routes.TASKS -> com.allenpeter.dailytracker.ui.tour.TourIds.HOME
+    Routes.CALENDAR -> com.allenpeter.dailytracker.ui.tour.TourIds.CALENDAR
+    Routes.DAYBOOK -> com.allenpeter.dailytracker.ui.tour.TourIds.DAYBOOK
+    else -> "tab_" + route
 }
 
 /** Bottom-bar navigation: one copy of each tab, with its scroll state kept when switching. */

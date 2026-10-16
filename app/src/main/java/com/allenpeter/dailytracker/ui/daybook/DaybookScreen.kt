@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import com.allenpeter.dailytracker.ui.tour.tourTarget
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -191,7 +192,7 @@ fun DaybookScreen(
         if (spotted.isNotEmpty() && reviewShown) {
             item(key = "review") { PaymentsReviewCard(spotted, state.currencyCode) }
         }
-        item(key = "balance") { BalanceCard(state) }
+        item(key = "balance") { Box(Modifier.tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.BALANCE)) { BalanceCard(state) } }
         if (state.totals.totalCents > 0) {
             item(key = "split") { MoneySplitCard(state) }
         }

@@ -84,6 +84,8 @@ class MainActivity : FragmentActivity() {
                             defaultCurrency = s.currencyCode,
                         ) { currency, budget ->
                             introPending = false
+                            // The hands-on tour starts on the home screen right after setup.
+                            com.allenpeter.dailytracker.ui.tour.TourState.markPending(this@MainActivity)
                             container.appScope.launch { container.settingsRepository.finishOnboarding(currency, budget) }
                         }
                         introPending -> IntroScreen(

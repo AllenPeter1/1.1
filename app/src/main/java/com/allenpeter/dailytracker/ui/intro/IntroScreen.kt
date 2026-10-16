@@ -95,14 +95,21 @@ fun IntroScreen(
 ) {
     var page by rememberSaveable { mutableStateOf(0) }
     AnimatedContent(targetState = page, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "intro") { p ->
-        if (p == 0) {
-            Splash(
+        when (p) {
+            0 -> Splash(
                 brand = brand,
                 quick = !firstRun,
-                onContinue = { if (firstRun) page = 1 else onFinished(defaultCurrency, -1) },
+                // First run: straight to setup — the hands-on tour then teaches the app on the real screens.
+                onContinue = { if (firstRun) page = 2 else onFinished(defaultCurrency, -1) },
             )
-        } else {
-            Setup(defaultCurrency, onFinished)
+            // First run: a short "how it works" guide (skippable), then the two setup choices.
+            1 -> GuideScreen(
+                currencyCode = defaultCurrency,
+                finishLabel = "Set up Daysum",
+                onFinish = { page = 2 },
+                onSkip = { page = 2 },
+            )
+            else -> Setup(defaultCurrency, onFinished)
         }
     }
 }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import com.allenpeter.dailytracker.ui.tour.tourTarget
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -117,6 +118,7 @@ fun CalendarScreen(
             )
         }
         item(key = "grid") {
+            Box(Modifier.tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.GRID)) {
             MonthGrid(
                 month = state.month,
                 today = state.today,
@@ -125,6 +127,7 @@ fun CalendarScreen(
                 onSelect = vm::select,
                 onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
             )
+            }
         }
         item(key = "divider") { HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Tracker.colors.line) }
         item(key = "dayTitle") {
