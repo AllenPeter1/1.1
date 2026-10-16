@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -171,6 +172,8 @@ private val IslandMuted = Color(0xFFA1A1AA)
 private val Overdue = Color(0xFFFF6B5E)
 private val Reminder = Color(0xFFFFB547)
 private val AllClear = Color(0xFF34D399)
+/** The pill's background when nothing needs attention: a calm, positive deep green. */
+private val AllClearPill = Color(0xFF0E3B2A)
 
 /** Bell in the header with a count badge; it gives a little ring when something needs attention. */
 @Composable
@@ -327,7 +330,13 @@ fun AlertIsland(
         ) {
             // The pill's two halves fit their content (bell + count / "Overdue •"), so they differ in
             // width: the pill is nudged by half the difference to keep the camera gap over the camera.
-            Box(Modifier.offset(x = if (open) 0.dp else holeShift + pillShift).clip(RoundedCornerShape(radius)).background(IslandBlack)) {
+            // All clear: the pill turns a calm green; anything to do: back to black.
+            val pillColor by androidx.compose.animation.animateColorAsState(
+                if (!open && alerts.isEmpty()) AllClearPill else IslandBlack,
+                tween(400),
+                label = "pillColor",
+            )
+            Box(Modifier.offset(x = if (open) 0.dp else holeShift + pillShift).clip(RoundedCornerShape(radius)).background(pillColor)) {
                 AnimatedContent(
                     targetState = open,
                     transitionSpec = {
@@ -400,7 +409,12 @@ private fun Pill(
     }
     val overdue = alerts.count { it.overdue }
     val reminders = alerts.size - overdue
-    val accent = if (overdue > 0) Overdue else Reminder
+    val allClear = alerts.isEmpty()
+    val accent = when {
+        overdue > 0 -> Overdue
+        allClear -> AllClear
+        else -> Reminder
+    }
     val pulse = rememberInfiniteTransition(label = "pulse")
     val dot by pulse.animateFloat(0.7f, 1.3f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
     val shape = RoundedCornerShape(50)
@@ -413,7 +427,7 @@ private fun Pill(
                 contentDescription = listOfNotNull(
                     overdue.takeIf { it > 0 }?.let { "$it overdue" },
                     reminders.takeIf { it > 0 }?.let { "$it reminders" },
-                ).joinToString(", ")
+                ).joinToString(", ").ifEmpty { "All clear, nothing needs attention" }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -428,10 +442,18 @@ private fun Pill(
                 Modifier.size(24.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
+                Icon(
+                    if (allClear) Icons.Rounded.Check else Icons.Rounded.Notifications,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(if (allClear) 16.dp else 14.dp),
+                )
             }
-            Spacer(Modifier.width(6.dp))
-            Text(if (alerts.size > 99) "99+" else "${alerts.size}", color = IslandText, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+            // Nothing to count when all is clear — just the green tick.
+            if (!allClear) {
+                Spacer(Modifier.width(6.dp))
+                Text(if (alerts.size > 99) "99+" else "${alerts.size}", color = IslandText, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+            }
         }
         // Middle: clear, for the camera.
         Spacer(Modifier.width(gap))
