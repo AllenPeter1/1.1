@@ -136,7 +136,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, OTHER_CURRENCIES, ADD_CURRENCY }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, OTHER_CURRENCIES, ADD_CURRENCY, BATTERY }
 
 @Composable
 fun SettingsScreen() {
@@ -320,6 +320,14 @@ fun SettingsScreen() {
                     "Allow SMS once — card, bank and UPI messages become entries",
                 ) { dialog = SettingsDialog.SMS_INFO }
             }
+            // Phones that stop apps in the background silently break payment spotting and reminders.
+            SettingRow(
+                Icons.Rounded.BatteryAlert,
+                "Keep Daysum running",
+                if (batteryOk) "Battery set to unrestricted · tips for ${com.allenpeter.dailytracker.data.KeepAlive.guide().brand}"
+                else "Your phone may stop payment spotting and reminders — tap to fix",
+                tint = if (batteryOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            ) { dialog = SettingsDialog.BATTERY }
             SwitchRow(
                 Icons.Rounded.RecordVoiceOver,
                 "Talk back",
@@ -773,6 +781,11 @@ fun SettingsScreen() {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (!batteryOk) {
+                        TextButton(onClick = { dialog = SettingsDialog.BATTERY }, contentPadding = PaddingValues(0.dp)) {
+                            Text("Payments missed? Keep Daysum running →")
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Done") } },
@@ -785,6 +798,46 @@ fun SettingsScreen() {
                 }) { Text("Turn off", color = MaterialTheme.colorScheme.error) }
             },
         )
+        SettingsDialog.BATTERY -> {
+            val guide = remember { com.allenpeter.dailytracker.data.KeepAlive.guide() }
+            AlertDialog(
+                onDismissRequest = { dialog = SettingsDialog.NONE },
+                title = { Text("Keep Daysum running") },
+                text = {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "To save battery, ${guide.brand} can stop apps in the background. Then bank payments aren't spotted " +
+                                "and reminders come late. Daysum uses almost no battery — allow it to run:",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        guide.steps.forEachIndexed { i, step ->
+                            Row {
+                                Text("${i + 1}.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(22.dp))
+                                Text(step, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(
+                            if (batteryOk) "✓ Android's battery optimisation is already off for Daysum."
+                            else "Android's battery optimisation is still on for Daysum.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (batteryOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { com.allenpeter.dailytracker.data.KeepAlive.openAppInfo(context) }) { Text("App info") }
+                            if (guide.hasAutoStart) {
+                                TextButton(onClick = { com.allenpeter.dailytracker.data.KeepAlive.openAutoStart(context) }) { Text("Auto-start") }
+                            } else {
+                                TextButton(onClick = { com.allenpeter.dailytracker.data.KeepAlive.openBatteryList(context) }) { Text("Battery list") }
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Done") } },
+            )
+        }
         SettingsDialog.OTHER_CURRENCIES -> {
             val extras = com.allenpeter.dailytracker.data.MyCurrencies.extras(context)
             AlertDialog(

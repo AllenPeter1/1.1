@@ -43,7 +43,7 @@ object BankSms {
     )
     private val DEBIT = Regex(
         "\\b(debited|spent|purchase|purchased|paid|withdrawn|withdrawal|sent|transferred to|debit|used for|used at|was used|" +
-            "txn of|transaction of|payment of|pos|atm)\\b",
+            "txn of|transaction of|payment of|pos|atm|for using)\\b",
     )
     private val CREDIT = Regex("\\b(credited|received|deposited|deposit|refund|refunded|reversed|reversal|cashback of|salary)\\b")
     private val BANKISH = Regex("\\b(a/c|ac|acct|account|card|upi|vpa|bank|txn|transaction|ref|imps|neft|rtgs|wallet|pos|atm|avl|available|balance)\\b")
@@ -55,7 +55,7 @@ object BankSms {
     fun parse(body: String, base: String? = null): SmsTx? {
         val low = body.lowercase().replace('\n', ' ')
         if (IGNORE.containsMatchIn(low)) return null
-        if (!BANKISH.containsMatchIn(low)) return null
+        if (!BANKISH.containsMatchIn(low)) return parseUpiApp(body, base)
         val isDebit = DEBIT.containsMatchIn(low)
         val isCredit = CREDIT.containsMatchIn(low)
         if (!isDebit && !isCredit) return null
@@ -101,8 +101,13 @@ object BankSms {
             val before = low.substring(maxOf(0, pos - 24), pos)
             !Regex("(bal|balance|limit|lmt|avl|available|outstanding|due)[^0-9]*$").containsMatchIn(before)
         }
-        val good = (if (base != null) usable.firstOrNull { it.third == base } else null) ?: usable.firstOrNull() ?: return null
-        return good.second to good.third
+        val good = (if (base != null) usable.firstOrNull { it.third == base } else null) ?: usable.firstOrNull()
+        if (good != null) return good.second to good.third
+        // SBI-style "A/C X1234 debited by 250.0 on 15Oct26": no currency written — it's the account's own money.
+        val bare = Regex("\\b(?:debited|credited|deducted|paid|spent)\\s+(?:by|for|with|of)?\\s*$NUM(?![\\d/:-])").find(low) ?: return null
+        val amount = cents(bare.groupValues[1]) ?: return null
+        return amount to base
+
     }
 
     private fun code(word: String): String? = CURRENCY_WORDS[word] ?: CURRENCY_WORDS[word.trimEnd('.')]
@@ -112,39 +117,108 @@ object BankSms {
     }.getOrNull()?.takeIf { it > 0 }
 
     private fun merchant(body: String, low: String, type: TxType): String? {
-        val stop = "(?=\\s+on\\b|\\s+dated\\b|\\s+ref\\b|\\s+upi\\b|\\s+via\\b|\\s+using\\b|\\s+avl\\b|\\s+txn\\b|\\s+for\\b|\\.\\s|\\. |,|;|\\(|\\s-\\s|$)"
+        val stop = "(?=\\s+on\\b|\\s+dated\\b|\\s+ref(?:no|\\b)|\\s+if\\b|\\s+not you|\\s+avl|\\s+upi\\b|\\s+via\\b|\\s+using\\b|\\s+avl\\b|\\s+txn\\b|\\s+for\\b|\\.\\s|\\. |,|;|\\(|\\s-\\s|$)"
         val patterns = buildList {
             if (type == TxType.EXPENSE) {
                 add(Regex("\\bat\\s+([a-z0-9][a-z0-9&'.* _/-]{1,40}?)$stop"))
-                add(Regex("\\bto\\s+(?:vpa\\s+)?([a-z0-9][a-z0-9&'.@* _/-]{1,40}?)$stop"))
+                add(Regex("\\bto\\s+(?:vpa\\s+)?(?:(?:mr|mrs|ms|dr|shri|smt|m/s)\\.?\\s+)?([a-z0-9][a-z0-9&'.@* _/-]{1,40}?)$stop"))
+                // ICICI: "debited for Rs 349.00 on 15-Oct-26; NETFLIX credited."
+                add(Regex("[;.]\\s*([a-z0-9][a-z0-9&'. _-]{1,30}?)\\s+credited\\b"))
                 add(Regex("\\btowards\\s+([a-z0-9][a-z0-9&'. _/-]{1,40}?)$stop"))
             } else {
-                add(Regex("\\bfrom\\s+(?:vpa\\s+)?([a-z0-9][a-z0-9&'.@ _/-]{1,40}?)$stop"))
+                add(Regex("\\bfrom\\s+(?:vpa\\s+)?(?:(?:mr|mrs|ms|dr|shri|smt|m/s)\\.?\\s+)?([a-z0-9][a-z0-9&'.@ _/-]{1,40}?)$stop"))
                 add(Regex("\\bby\\s+([a-z0-9][a-z0-9&'. _/-]{1,40}?)$stop"))
             }
             add(Regex("\\binfo:?\\s*([a-z0-9][a-z0-9&'.@* _/-]{1,40}?)$stop"))
         }
-        for (rx in patterns) {
-            val m = rx.find(low) ?: continue
+        for (rx in patterns) for (m in rx.findAll(low)) {
             val g = m.groups[1] ?: continue
-            var name = body.substring(g.range.first, g.range.last + 1).trim()
-            // "swiggy@icici" → "swiggy"; drop masked account numbers.
-            name = name.substringBefore('@').trim()
-            if (Regex("^(your|a/?c|ac|account|xx|\\*+|x+\\d+|\\d+)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name)) continue
-            if (name.length < 2) continue
-            return prettify(name)
+            val name = cleanName(body.substring(g.range.first, g.range.last + 1)) ?: continue
+            return name
         }
         return null
     }
 
+    /** Names that are really account words, amounts or a generic QR handle — not a shop or person. */
+    private val NOT_A_NAME = Regex(
+        "^(your|you|the|a/?c|ac|acct|account|mobile|xx|\\*+|x+\\d+|\\d|(?:rs\\.?|inr|aed|usd)(?:\\b|\\s*\\d)|₹|upi\\b|vpa\\b|bank\\b|" +
+            "paytmqr|bharatpe|upiqr|qr|q\\d|gpay-|phonepe-?merchant|merchant\\b)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * "swiggy@icici" → "Swiggy", "zomato.order@hdfc" → "Zomato Order", "RAVI KUMAR" → "Ravi Kumar";
+     * null for "paytmqr…" QR codes, masked accounts and amounts.
+     */
+    internal fun cleanName(raw: String): String? {
+        var name = raw.trim()
+        if (name.contains('@')) {
+            // A UPI id: keep the readable part, drop digits that are just phone numbers or codes.
+            name = name.substringBefore('@').replace(Regex("[._-]+"), " ").replace(Regex("\\d+"), " ").replace(Regex("\\s+"), " ").trim()
+        }
+        name = name.trimEnd('.', ',', ' ')
+        if (name.length < 2 || NOT_A_NAME.containsMatchIn(name) || name.none(Char::isLetter)) return null
+        return prettify(name)
+    }
+
     private fun prettify(name: String): String {
         val clean = name.replace(Regex("[*_]+"), " ").replace(Regex("\\s+"), " ").trim()
-        // Bank SMS shout in capitals; "CARREFOUR MOE" reads better as "Carrefour Moe".
-        return if (clean == clean.uppercase()) {
+        // Bank SMS shout in capitals and UPI ids are lower case: "CARREFOUR MOE" → "Carrefour Moe".
+        return if (clean == clean.uppercase() || clean == clean.lowercase()) {
             clean.lowercase().split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
         } else {
             clean
         }
+    }
+
+    /**
+     * UPI app notifications (Google Pay, PhonePe, Paytm, BHIM, CRED …), which have no bank words:
+     *   "Paid ₹500 to Swiggy", "₹250 paid to Zomato", "Sent Rs.120 to Ravi Kumar",
+     *   "Received ₹1,000 from Anita", "Anita paid you ₹1,000", "₹500 received from Anita".
+     * Needs a currency next to the amount, so ordinary chat text doesn't match.
+     */
+    fun parseUpiApp(text: String, base: String? = null): SmsTx? {
+        val low = text.lowercase().replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        if (IGNORE.containsMatchIn(low)) return null
+        if (Regex("\\b(request|requested|requesting|collect|pending|processing|reminder|due)\\b").containsMatchIn(low)) return null
+        val amt = "(?:($CUR)\\s*$NUM|$NUM\\s*($CUR)(?![\\p{L}]))"
+        val name = "((?:(?:mr|mrs|ms|dr)\\.?\\s)?[\\p{L}0-9](?:[\\p{L}0-9&'@ _-]|\\.(?!\\s)){0,40}?)"
+        val end = "(?=\\s*(?:$|[.,!|·•(]|\\s(?:on|via|using|for|from your|from a/c|upi|ref|txn|at \\d|successfully)\\b))"
+        // Each phrase must open a sentence, so "I paid AED 50 to him" in a chat doesn't count.
+        val start = "(?:^|[.!:|·•]\\s*)"
+        data class Hit(val type: TxType, val cur: String, val num: String, val who: String)
+        val rules = listOf<Pair<Regex, (MatchResult) -> Hit>>(
+            // "Paid ₹500 to Swiggy" / "Sent Rs.120 to Ravi" / "You paid ₹500 to …"
+            Regex("$start(?:you )?(?:paid|sent|transferred)\\s+$amt\\s+(?:successfully\\s+)?to\\s+$name$end") to { m ->
+                Hit(TxType.EXPENSE, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "₹250 paid to Zomato" / "₹250 sent to …"
+            Regex("$start$amt\\s+(?:paid|sent|transferred)\\s+(?:successfully\\s+)?to\\s+$name$end") to { m ->
+                Hit(TxType.EXPENSE, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "Received ₹1,000 from Anita" / "You received …"
+            Regex("$start(?:you )?received\\s+$amt\\s+from\\s+$name$end") to { m ->
+                Hit(TxType.INCOME, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "₹1,000 received from Anita"
+            Regex("$start$amt\\s+received\\s+from\\s+$name$end") to { m ->
+                Hit(TxType.INCOME, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "Anita paid you ₹1,000" / "Anita sent you ₹1,000"
+            Regex("$start$name\\s+(?:has\\s+)?(?:paid|sent)\\s+you\\s+$amt") to { m ->
+                Hit(TxType.INCOME, m.groupValues[2] + m.groupValues[5], m.groupValues[3] + m.groupValues[4], m.groupValues[1]) },
+        )
+        for ((rx, make) in rules) {
+            val m = rx.find(low) ?: continue
+            val hit = make(m)
+            val amount = cents(hit.num) ?: continue
+            val currency = code(hit.cur) ?: base
+            // Keep the sender's own spelling ("Chai Point", "Swiggy") where it can be found.
+            val g = m.groups.drop(1).firstOrNull { it != null && it.value == hit.who }
+            val original = if (g != null && text.length == low.length) text.substring(g.range.first, g.range.last + 1) else hit.who
+            val who = cleanName(original)
+            // "paid to him", "sent you" in a chat — a person's message, not a payment alert.
+            if (Regex("^(him|her|them|me|you|us|my|his|sent|paid)\\b", RegexOption.IGNORE_CASE).containsMatchIn(hit.who.trim())) return null
+            val category = CategoryGuess.guess(hit.type, (who ?: "") + " " + low)
+            return SmsTx(hit.type, amount, currency, who, Payment.WALLET, category)
+        }
+        return null
     }
 
     /**

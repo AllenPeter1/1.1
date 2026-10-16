@@ -743,3 +743,83 @@ class NotificationPaymentsTest {
         assertNull(BankSms.parseWallet("Offer", "AED50 with your card — win a prize, offer ends soon"))
     }
 }
+
+/** Real-world Indian bank SMS and UPI app notifications. */
+class IndiaPaymentsTest {
+    private fun p(text: String) = BankSms.parse(text, "INR")
+
+    private fun check(text: String, type: TxType, cents: Long, merchant: String?) {
+        val tx = p(text)
+        requireNotNull(tx) { "Not read: $text" }
+        assertEquals(text, type, tx.type)
+        assertEquals(text, cents, tx.amountCents)
+        assertEquals(text, merchant, tx.merchant)
+    }
+
+    @Test fun banks() {
+        check("Rs.500.00 debited from a/c **1234 on 15-10-26 to VPA swiggy@icici (UPI Ref No 428912345678). Not you? Call 18002586161", TxType.EXPENSE, 50000, "Swiggy")
+        check("Dear UPI user A/C X1234 debited by 250.0 on date 15Oct26 trf to ZOMATO Refno 428912345678. If not u? call 1800111109. -SBI", TxType.EXPENSE, 25000, "Zomato")
+        check("Your A/C XXXXX1234 Debited INR 1,200.00 on 15/10/26 -Transferred to Mr. RAVI KUMAR. Avl Balance INR 25,000.00-SBI", TxType.EXPENSE, 120000, "Ravi Kumar")
+        check("ICICI Bank Acct XX123 debited for Rs 349.00 on 15-Oct-26; NETFLIX credited. UPI:428912345678. Call 18002662 for dispute.", TxType.EXPENSE, 34900, "Netflix")
+        check("INR 899.00 spent on Axis Bank Card XX4321 on 15-10-26 at AMAZON. Avl Lmt: INR 45,000", TxType.EXPENSE, 89900, "Amazon")
+        check("Sent Rs.150.00 from Kotak Bank AC X1234 to paytmqr@paytm on 15-10-26.UPI Ref 428912345678.", TxType.EXPENSE, 15000, null)
+        check("Sent Rs.80.00 from Kotak Bank AC X1234 to ravi.kumar99@okaxis on 15-10-26.UPI Ref 428912345678.", TxType.EXPENSE, 8000, "Ravi Kumar")
+        check("Your a/c no. XXXXXXXX1234 is credited by Rs.85,000.00 on 01-10-26 by a/c linked to mobile 9XXXXXX123 (IMPS Ref no 123456). -Canara", TxType.INCOME, 8500000, null)
+        check("Dear SBI UPI User, ur A/cX1234 credited by Rs500 on 15Oct26 by  (Ref no 428912345678)", TxType.INCOME, 50000, null)
+    }
+
+    @Test fun upiApps() {
+        check("Paid ₹500 to Swiggy", TxType.EXPENSE, 50000, "Swiggy")
+        check("₹250 paid to Zomato", TxType.EXPENSE, 25000, "Zomato")
+        check("Paid Rs.120 to Chai Point", TxType.EXPENSE, 12000, "Chai Point")
+        check("Payment successful. ₹45 paid to Chai Wala via UPI", TxType.EXPENSE, 4500, "Chai Wala")
+        check("Anita Sharma paid you ₹1,000", TxType.INCOME, 100000, "Anita Sharma")
+        check("Received ₹2,000 from Rahul Verma", TxType.INCOME, 200000, "Rahul Verma")
+        assertEquals(Payment.WALLET, p("Paid ₹500 to Swiggy")!!.payment)
+    }
+
+    @Test fun ignored() {
+        assertNull(p("Rahul requested ₹500 from you"))
+        assertNull(p("I paid 500 to him yesterday"))
+        assertNull(p("Your OTP for payment of ₹500 to Swiggy is 123456"))
+    }
+}
+
+/** UAE bank SMS, bank-app and wallet alerts must keep reading exactly as before. */
+class UaePaymentsTest {
+    private fun check(text: String, type: TxType, cents: Long, merchant: String?, payment: Payment) {
+        val tx = requireNotNull(BankSms.parse(text, "AED")) { "Not read: $text" }
+        assertEquals(text, type, tx.type)
+        assertEquals(text, cents, tx.amountCents)
+        assertEquals(text, "AED", tx.currency)
+        assertEquals(text, merchant, tx.merchant)
+        assertEquals(text, payment, tx.payment)
+    }
+
+    @Test fun banks() {
+        check("Your debit card XXX4086 linked to acc. XXX810001 was used for AED13.00 on Oct 15 2026 10:22AM at METRO RESTAURANT,AE. Avl.Bal.AED5,000.00.", TxType.EXPENSE, 1300, "Metro Restaurant", Payment.CARD)
+        check("Your Cr.Card XXX1234 was used for AED45.50 on 15/10/2026 13:45:00 at CARREFOUR MOE,DUBAI-AE. Available credit limit is AED 9,000.00", TxType.EXPENSE, 4550, "Carrefour Moe", Payment.CARD)
+        check("Salary of AED 12,000.00 has been credited to your account XXX810001 on 01/10/2026. Avl.Bal AED 17,000.00", TxType.INCOME, 1200000, null, Payment.BANK)
+        check("AED250.00 has been credited to your account XXX810001 via IPP transfer from RAHUL VERMA on 15/10/2026.", TxType.INCOME, 25000, "Rahul Verma", Payment.BANK)
+        check("Debit card XXX4086 purchase of AED 22.00 at ENOC 1012,DUBAI-AE on 15/10/2026. Avl Bal AED 4,978.00", TxType.EXPENSE, 2200, "Enoc 1012", Payment.CARD)
+        check("Credit Card XX5269 was used for AED27.00 on 15/10/2026 13:57:28 at MARHABA TRANSPORT, DUBAI-AE. Available limit AED4447.24", TxType.EXPENSE, 2700, "Marhaba Transport", Payment.CARD)
+        check("Purchase of AED 54.75 with Debit Card ending 1234 at LULU HYPERMARKET, DUBAI. Avl Balance is AED 3,210.50.", TxType.EXPENSE, 5475, "Lulu Hypermarket", Payment.CARD)
+        check("AED 2,000.00 has been debited from your account XXXX1234 towards DEWA. Available balance AED 1,210.50", TxType.EXPENSE, 200000, "Dewa", Payment.BANK)
+        check("Your FAB Card ending 5678 was used for AED 120.00 at AMAZON.AE on 15-Oct-2026. Available balance AED 2,000.00", TxType.EXPENSE, 12000, "Amazon.ae", Payment.CARD)
+        check("Thank you for using Mashreq Card ending 4321 for AED 65.00 at CAREEM on 15 OCT 2026.", TxType.EXPENSE, 6500, "Careem", Payment.CARD)
+        check("Dear Customer, AED 300.00 has been withdrawn from your account XXXX5555 at DIB ATM on 15/10/2026.", TxType.EXPENSE, 30000, "Dib Atm", Payment.CASH)
+    }
+
+    @Test fun wallets() {
+        val w = BankSms.parseWallet("CARREFOUR", "AED 89.25 with ADCB TouchPoints Credit Card ••1234")!!
+        assertEquals(8925, w.amountCents); assertEquals("Carrefour", w.merchant)
+        assertNull(BankSms.parse("AED13.00 with ADCB EasyPay Debit Mastercard ••4086", "AED"))
+    }
+
+    @Test fun ignored() {
+        assertNull(BankSms.parse("Your OTP for the transaction of AED45.50 at NOON is 456789. Do not share it with anyone.", "AED"))
+        assertNull(BankSms.parse("Your Cr.Card XXX1234 payment of AED 30.00 at TALABAT was declined due to insufficient limit.", "AED"))
+        assertNull(BankSms.parse("I paid AED 50 to him for lunch", "AED"))
+        assertNull(BankSms.parse("Sent you AED 100 for the tickets", "AED"))
+    }
+}

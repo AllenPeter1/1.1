@@ -105,7 +105,7 @@ object PaymentSpotter {
     enum class Source(val label: String, val detail: String) {
         SMS("Bank SMS", "Messages from your bank in your SMS app"),
         BANK_APP("Bank app alerts", "Notifications from bank apps — ADCB, ENBD, HDFC …"),
-        WALLET("Wallet payments", "Google Wallet, Samsung Wallet — tap-to-pay"),
+        WALLET("Wallet & UPI apps", "Google Pay, PhonePe, Paytm, BHIM, CRED, Google Wallet, Samsung Wallet"),
     }
 
     fun sourceOn(context: Context, source: Source): Boolean = prefs(context).getBoolean("src_" + source.name, true)
@@ -113,9 +113,11 @@ object PaymentSpotter {
         prefs(context).edit().putBoolean("src_" + source.name, on).apply()
     }
 
-    private val WALLET_APPS = setOf(
+    internal val WALLET_APPS = setOf(
         "com.google.android.apps.walletnfcrel", "com.samsung.android.spay", "com.samsung.android.samsungpay.gear",
         "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm",
+        // More UPI apps in India: BHIM, CRED, MobiKwik, Navi, Jupiter, Fi.
+        "in.org.npci.upiapp", "com.dreamplug.androidapp", "com.mobikwik_new", "com.naviapp", "money.jupiter", "com.epifi.paisa",
     )
     private val SMS_APPS = setOf(
         "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms", "com.android.messaging",
@@ -401,7 +403,9 @@ class PaymentListener : NotificationListenerService() {
         for (body in bodies) {
             // A bank SMS or bank-app alert ("Debit Card XX4086 … was used for AED13.00 at …"),
             // or a wallet payment ("AED13.00 with ADCB EasyPay Debit Mastercard ••4086", shop in the title).
+            // UPI apps often put the payment in the title ("₹500 paid to Swiggy") and only "UPI ID …" in the text.
             val bank = BankSms.parse(body, appCurrency)
+                ?: (if (title.isNotBlank() && n.packageName in PaymentSpotter.WALLET_APPS) BankSms.parseUpiApp("$title. $body", appCurrency) else null)
             val wallet = if (bank == null) BankSms.parseWallet(title, body) else null
             val parsed = bank ?: wallet ?: continue
             // Only from the sources the user ticked (Bank SMS / Bank app alerts / Wallet payments).
