@@ -14,7 +14,7 @@ Budget about **3 weeks** for a first launch on a new *personal* developer accoun
 - [ ] Release build tested on a real phone (tasks add/edit/complete/delete + undo, calendar, daybook add/edit/delete, backup → restore, CSV export, dark mode)
 
 ## 3. Create the app in Play Console
-- App name: **Daysum: Tasks & Expense Tracker** (30 characters — the keywords help people find it)
+- App name: **Daysum: Tasks & Money Tracker** (29 characters — the keywords help people find it)
 - Default language: English · App (not game) · Free
 
 ## 4. App content (Policy section) — suggested answers

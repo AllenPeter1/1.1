@@ -321,6 +321,29 @@ fun SettingsScreen() {
                     "Allow SMS once — card, bank and UPI messages become entries",
                 ) { dialog = SettingsDialog.SMS_INFO }
             }
+            // Phone calendar (Google, Outlook …): can be switched on any time, even after "No thanks".
+            val phoneCal = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
+            var calShowing by remember(phoneCal.allowed, phoneCal.version) {
+                mutableStateOf(com.allenpeter.dailytracker.data.PhoneCalendar.showing(context))
+            }
+            SwitchRow(
+                Icons.Rounded.Schedule,
+                "Show Google Calendar events",
+                when {
+                    !phoneCal.allowed -> "Off — turn on to see your meetings next to your tasks"
+                    calShowing -> "On — meetings and events appear in Home and Calendar"
+                    else -> "Off — calendar access is allowed but hidden"
+                },
+                checked = phoneCal.allowed && calShowing,
+                onCheckedChange = { on ->
+                    if (on && !phoneCal.allowed) {
+                        phoneCal.request()
+                    } else {
+                        com.allenpeter.dailytracker.data.PhoneCalendar.setShowing(context, on)
+                        calShowing = on
+                    }
+                },
+            )
             SwitchRow(
                 Icons.Rounded.RecordVoiceOver,
                 "Talk back",

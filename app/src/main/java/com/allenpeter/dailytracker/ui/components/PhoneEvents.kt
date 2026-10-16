@@ -57,14 +57,19 @@ fun rememberPhoneCalendar(): PhoneCalendarAccess {
     var version by remember { mutableIntStateOf(0) }
     // Coming back to the app (e.g. after adding a meeting in Google Calendar): read the calendar again.
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
-        allowed = PhoneCalendar.canRead(context)
+        val now = PhoneCalendar.canRead(context)
+        // Just switched on in Android settings: show the events straight away.
+        if (now && !allowed) PhoneCalendar.setShowing(context, true)
+        allowed = now
         version++
         onPauseOrDispose { }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
         version++
-        if (!granted) {
+        if (granted) {
+            PhoneCalendar.setShowing(context, true)
+        } else {
             PhoneCalendar.dismiss(context)
             dismissed = true
         }
@@ -72,7 +77,20 @@ fun rememberPhoneCalendar(): PhoneCalendarAccess {
     return PhoneCalendarAccess(
         allowed = allowed,
         dismissed = dismissed,
-        request = { launcher.launch(Manifest.permission.READ_CALENDAR) },
+        request = {
+            val activity = context.findActivity()
+            // After two "Don't allow" taps Android stops showing its prompt — then open Daysum's
+            // App info so the user can switch Calendar on under Permissions.
+            val blocked = PhoneCalendar.asked(context) && activity != null &&
+                !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.READ_CALENDAR)
+            dismissed = false
+            if (blocked) {
+                openAppPermissions(context)
+            } else {
+                PhoneCalendar.markAsked(context)
+                launcher.launch(Manifest.permission.READ_CALENDAR)
+            }
+        },
         dismiss = {
             PhoneCalendar.dismiss(context)
             dismissed = true
@@ -81,12 +99,33 @@ fun rememberPhoneCalendar(): PhoneCalendarAccess {
     )
 }
 
+private fun android.content.Context.findActivity(): android.app.Activity? {
+    var c: android.content.Context? = this
+    while (c is android.content.ContextWrapper) {
+        if (c is android.app.Activity) return c
+        c = c.baseContext
+    }
+    return null
+}
+
+/** Daysum's App info page (Permissions → Calendar → Allow). */
+fun openAppPermissions(context: android.content.Context) {
+    val intent = android.content.Intent(
+        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        android.net.Uri.parse("package:" + context.packageName),
+    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { context.startActivity(intent) }
+    android.widget.Toast.makeText(context, "Tap Permissions → Calendar → Allow", android.widget.Toast.LENGTH_LONG).show()
+}
+
 /** The phone's events on [day] (empty until calendar access is allowed). */
 @Composable
 fun phoneEventsOn(day: LocalDate, access: PhoneCalendarAccess): State<List<PhoneCalendar.Event>> {
     val context = LocalContext.current
-    return produceState(emptyList(), day, access.allowed, access.version) {
-        value = if (access.allowed) withContext(Dispatchers.IO) { PhoneCalendar.eventsOn(context, day) } else emptyList()
+    // Respects Settings → "Show Google Calendar events" on every screen.
+    val show = PhoneCalendar.showing(context)
+    return produceState(emptyList(), day, access.allowed, access.version, show) {
+        value = if (access.allowed && show) withContext(Dispatchers.IO) { PhoneCalendar.eventsOn(context, day) } else emptyList()
     }
 }
 

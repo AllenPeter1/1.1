@@ -143,7 +143,7 @@ fun CalendarScreen(
                 }
             }
         }
-        if (calendar.allowed) {
+        if (calendar.allowed || calendar.dismissed) {
             item(key = "calSwitch") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.FilterChip(
@@ -153,15 +153,21 @@ fun CalendarScreen(
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.EventNote, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     )
                     androidx.compose.material3.FilterChip(
-                        selected = showCal,
+                        selected = calendar.allowed && showCal,
                         onClick = {
-                            showCal = !showCal
-                            com.allenpeter.dailytracker.data.PhoneCalendar.setShowing(calContext, showCal)
+                            if (!calendar.allowed) {
+                                // Said no before: ask again (or open Android settings if it won't ask).
+                                showCal = true
+                                calendar.request()
+                            } else {
+                                showCal = !showCal
+                                com.allenpeter.dailytracker.data.PhoneCalendar.setShowing(calContext, showCal)
+                            }
                         },
-                        label = { Text(if (showCal) "Google Calendar: On" else "Google Calendar: Off") },
+                        label = { Text(if (calendar.allowed && showCal) "Google Calendar: On" else "Google Calendar: Off") },
                         leadingIcon = {
                             Icon(
-                                if (showCal) Icons.Rounded.CheckCircle else Icons.Rounded.CalendarMonth,
+                                if (calendar.allowed && showCal) Icons.Rounded.CheckCircle else Icons.Rounded.CalendarMonth,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp),
                             )

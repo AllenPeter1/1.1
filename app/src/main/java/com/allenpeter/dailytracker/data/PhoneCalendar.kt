@@ -41,6 +41,12 @@ object PhoneCalendar {
     }
 
     /** The user said "No thanks" to the calendar card. */
+    /** True once Daysum has shown Android's calendar permission prompt. */
+    fun asked(context: Context): Boolean = context.getSharedPreferences(PREFS, 0).getBoolean("asked", false)
+    fun markAsked(context: Context) {
+        context.getSharedPreferences(PREFS, 0).edit().putBoolean("asked", true).putBoolean("dismissed", false).apply()
+    }
+
     fun dismissed(context: Context): Boolean = context.getSharedPreferences(PREFS, 0).getBoolean("dismissed", false)
     fun dismiss(context: Context) {
         context.getSharedPreferences(PREFS, 0).edit().putBoolean("dismissed", true).apply()
