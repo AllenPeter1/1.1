@@ -322,7 +322,9 @@ fun AlertIsland(
                 fadeOut(tween(260, delayMillis = 60)),
             modifier = Modifier.align(Alignment.TopCenter).padding(top = islandTop, start = 10.dp, end = 10.dp),
         ) {
-            Box(Modifier.offset(x = if (open) 0.dp else holeShift).clip(RoundedCornerShape(radius)).background(IslandBlack)) {
+            // The pill's left half (bell + count) is narrower than its right half ("Overdue"), so it is
+            // nudged right by half the difference to keep the camera gap exactly over the camera.
+            Box(Modifier.offset(x = if (open) 0.dp else holeShift + PILL_SHIFT).clip(RoundedCornerShape(radius)).background(IslandBlack)) {
                 AnimatedContent(
                     targetState = open,
                     transitionSpec = {
@@ -382,7 +384,6 @@ private fun Pill(alerts: List<TaskAlert>, gap: androidx.compose.ui.unit.Dp, onCl
     val pulse = rememberInfiniteTransition(label = "pulse")
     val dot by pulse.animateFloat(0.7f, 1.3f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
     val shape = RoundedCornerShape(50)
-    val side = 92.dp
     Row(
         Modifier
             .height(36.dp)
@@ -397,7 +398,7 @@ private fun Pill(alerts: List<TaskAlert>, gap: androidx.compose.ui.unit.Dp, onCl
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left: bell + how many.
-        Row(Modifier.width(side).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.width(PILL_LEFT).padding(start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(24.dp).clip(CircleShape).background(accent.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center,
@@ -405,12 +406,12 @@ private fun Pill(alerts: List<TaskAlert>, gap: androidx.compose.ui.unit.Dp, onCl
                 Icon(Icons.Rounded.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
             }
             Spacer(Modifier.width(6.dp))
-            Text("${alerts.size}", color = IslandText, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+            Text(if (alerts.size > 99) "99+" else "${alerts.size}", color = IslandText, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
         }
         // Middle: clear, for the camera.
         Spacer(Modifier.width(gap))
         // Right: what they are.
-        Row(Modifier.width(side).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+        Row(Modifier.width(PILL_RIGHT).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
             Text(
                 when {
                     overdue > 0 -> "Overdue"
@@ -427,6 +428,11 @@ private fun Pill(alerts: List<TaskAlert>, gap: androidx.compose.ui.unit.Dp, onCl
         }
     }
 }
+
+/** Pill halves: a compact left (bell + count) and a wider right ("Overdue •"). */
+private val PILL_LEFT = 58.dp
+private val PILL_RIGHT = 92.dp
+private val PILL_SHIFT = (PILL_RIGHT - PILL_LEFT) / 2
 
 /** The front camera's punch-hole at the top of the screen, in dp from the top-left corner. */
 private data class CameraHole(
