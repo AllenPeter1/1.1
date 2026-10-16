@@ -147,6 +147,28 @@ object BankSms {
         }
     }
 
+    /**
+     * Tap-to-pay wallet notifications (Google Wallet, Samsung Wallet …), which put the shop in the
+     * title and only the amount and card in the text:
+     *   title "METRO RESTAURANT", text "AED13.00 with ADCB EasyPay Debit Mastercard ••4086".
+     */
+    fun parseWallet(title: String, body: String): SmsTx? {
+        val low = body.lowercase().replace('\n', ' ').trim()
+        val m = Regex("^(?:($CUR)\\s*)?$NUM\\s*(?:($CUR))?\\s+(?:paid )?(?:with|via|using|on)\\s+(.+)$").find(low) ?: return null
+        val rest = m.groupValues[4]
+        if (!Regex("\\b(card|mastercard|visa|debit|credit|amex|rupay|pay|wallet)\\b").containsMatchIn(rest)) return null
+        if (IGNORE.containsMatchIn(low)) return null
+        val amount = cents(m.groupValues[2]) ?: return null
+        val currency = code(m.groupValues[1].ifEmpty { m.groupValues[3] })
+        val shop = title.trim().trimEnd('.', '…', ' ').takeIf { it.isNotEmpty() && it.any(Char::isLetter) } ?: return null
+        val merchant = prettify(shop)
+        return SmsTx(TxType.EXPENSE, amount, currency, merchant, Payment.CARD, CategoryGuess.guess(TxType.EXPENSE, merchant))
+    }
+
+    /** "XX4086", "••4086", "ending 4086" → "4086": tells the same card's alerts apart from others. */
+    fun cardLast4(text: String): String? =
+        Regex("(?:xx+|x{2,}|\\*{2,}|•{2,}|ending(?: in| with)?)\\s?(\\d{4})\\b", RegexOption.IGNORE_CASE).find(text)?.groupValues?.get(1)
+
     /** Stable id for one SMS so it's never added twice (auto capture + import + re-import). */
     fun fingerprint(sender: String?, body: String, sentAtMillis: Long): String {
         val minute = sentAtMillis / 60_000L

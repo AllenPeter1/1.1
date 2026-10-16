@@ -186,6 +186,21 @@ interface TxDao {
     )
     suspend fun spentByCategory(fromDay: Long, toDay: Long): List<CategoryTotal>
 
+    /** Same payment already in the Daybook? Same type and amount on the same day, added around the same time. */
+    @Query(
+        """
+        SELECT COUNT(*) FROM transactions
+        WHERE type = :type AND amountCents = :amount AND epochDay = :day
+          AND (:shop = '' OR note LIKE :shop || '%' OR note = '')
+          AND createdAt BETWEEN :from AND :to
+        """
+    )
+    suspend fun countSimilar(type: String, amount: Long, day: Long, shop: String, from: Long, to: Long): Int
+
+    /** Entries read from bank messages, oldest first — for the one-time duplicate clean-up. */
+    @Query("SELECT * FROM transactions WHERE source = 'SMS' ORDER BY createdAt")
+    suspend fun smsEntries(): List<TxEntity>
+
     @Query("SELECT COUNT(*) FROM transactions WHERE externalId = :externalId")
     suspend fun countExternal(externalId: String): Int
 

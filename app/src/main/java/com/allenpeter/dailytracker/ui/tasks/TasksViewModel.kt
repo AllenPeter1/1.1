@@ -73,7 +73,11 @@ class TasksViewModel(
         today,
         money,
         settingsRepository.settings,
-    ) { everything, (t, selectedList, lists), day, (spentDay, spentMonth), settings ->
+    ) { everything, (t, chosenList, _), day, (spentDay, spentMonth), settings ->
+        // List chips (Personal, Work …) only for lists that still have something to do: once every
+        // task in "Personal" is done, its chip goes away (and the filter resets to All).
+        val lists = everything.filter { !it.done }.mapNotNull { it.listName?.takeIf { n -> n.isNotBlank() } }.distinct().sorted()
+        val selectedList = chosenList?.takeIf { it in lists }
         val all = if (selectedList == null) everything else everything.filter { it.listName == selectedList }
         val e = day.toEpochDay()
         fun inToday(task: TaskEntity): Boolean {

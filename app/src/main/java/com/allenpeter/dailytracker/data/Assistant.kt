@@ -85,6 +85,10 @@ class Assistant(
                     source = SmsCapture.SOURCE_SMS,
                     externalId = BankSms.fingerprint(null, heard, 0),
                 )
+                // Already there (spotted from the bank app or wallet, or pasted before)? Don't add it twice.
+                if (repository.hasSimilar(entity, System.currentTimeMillis())) {
+                    return AssistantReply(heard, "That payment is already in your Daybook.", AssistantReply.Kind.ANSWER, spoken = "That payment is already in your Daybook.")
+                }
                 val id = repository.addFromSms(entity)
                     ?: return AssistantReply(heard, "That SMS was already added.", AssistantReply.Kind.ANSWER, spoken = "That message is already in your Daybook.")
                 val what = if (sms.type == TxType.INCOME) "income" else "expense"

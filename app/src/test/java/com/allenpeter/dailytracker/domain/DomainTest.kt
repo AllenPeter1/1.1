@@ -724,3 +724,22 @@ class FxRatesTest {
         assertEquals("USD", noBase.currency)
     }
 }
+
+class NotificationPaymentsTest {
+    @Test fun readsAdcbAppAlerts() {
+        val cc = BankSms.parse("Credit Card XX5269 was used for AED27.00 on 15/10/2026 13:57:28 at MARHABA TRANSPORT, DUBAI-AE. Available limit AED4447.24", "AED")!!
+        assertEquals(2_700L, cc.amountCents)
+        assertEquals("Marhaba Transport", cc.merchant)
+        assertEquals("5269", BankSms.cardLast4("Credit Card XX5269 was used for AED27.00"))
+    }
+
+    @Test fun readsWalletPayments() {
+        val w = BankSms.parseWallet("METRO RESTAURANT", "AED13.00 with ADCB EasyPay Debit Mastercard ••4086")!!
+        assertEquals(1_300L, w.amountCents)
+        assertEquals("AED", w.currency)
+        assertEquals(TxType.EXPENSE, w.type)
+        assertEquals("4086", BankSms.cardLast4("AED13.00 with ADCB EasyPay Debit Mastercard ••4086"))
+        assertNull(BankSms.parseWallet("Mom", "25 with you tomorrow"))
+        assertNull(BankSms.parseWallet("Offer", "AED50 with your card — win a prize, offer ends soon"))
+    }
+}

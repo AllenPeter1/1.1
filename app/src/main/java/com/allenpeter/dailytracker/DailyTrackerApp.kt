@@ -112,6 +112,14 @@ class DailyTrackerApp : Application() {
         val c = container
         c.appScope.launch {
             runCatching { c.rearmEverything() }
+            // Once: remove bank payments that were added twice before duplicates were caught.
+            runCatching {
+                val prefs = getSharedPreferences("cleanups", MODE_PRIVATE)
+                if (!prefs.getBoolean("bank_dupes_v1", false)) {
+                    c.repository.removeDuplicateBankEntries()
+                    prefs.edit().putBoolean("bank_dupes_v1", true).apply()
+                }
+            }
             // One book in the main currency: fold in any entries kept in another currency.
             runCatching {
                 val main = c.settingsRepository.current().currencyCode

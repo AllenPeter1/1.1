@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +111,20 @@ fun DaybookScreen(
         }
     }
     val spotted by com.allenpeter.dailytracker.data.PaymentSpotter.items.collectAsStateWithLifecycle()
+    var spotterResumes by remember { mutableStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        spotterResumes++
+        onPauseOrDispose { }
+    }
+    val spotterOn = remember(spotterResumes) { com.allenpeter.dailytracker.data.PaymentSpotter.active(spottedContext) }
+    // The "to review" card shows unless the user chose notifications only (or adding automatically).
+    val reviewShown = remember(spotterResumes) {
+        com.allenpeter.dailytracker.data.PaymentSpotter.reviewOn(spottedContext) ||
+            !com.allenpeter.dailytracker.data.PaymentSpotter.notifyOn(spottedContext)
+    }
+    val autoAdd = remember(spotterResumes) { com.allenpeter.dailytracker.data.PaymentSpotter.autoAddOn(spottedContext) }
+    var checking by remember { mutableStateOf(false) }
+    val scanScope = androidx.compose.runtime.rememberCoroutineScope()
 
     fun deleteWithUndo(tx: TxEntity) {
         vm.delete(tx)
@@ -124,7 +140,46 @@ fun DaybookScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "title") {
-            Text("Daybook", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(
+                    "Daybook",
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                // Pull payments from the notifications already on the phone (bank apps, wallets, bank SMS).
+                if (spotterOn) {
+                    androidx.compose.material3.TextButton(
+                        enabled = !checking,
+                        onClick = {
+                            checking = true
+                            scanScope.launch {
+                                val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.scanNow(spottedContext)
+                                }
+                                checking = false
+                                messenger.show(
+                                    when {
+                                        n < 0 -> "Daysum can't read notifications yet — open Settings → Spot bank payments"
+                                        n == 0 -> "No new payments in your notifications"
+                                        autoAdd && n == 1 -> "Added 1 payment to your Daybook"
+                                        autoAdd -> "Added $n payments to your Daybook"
+                                        n == 1 -> "Found 1 payment — review it below"
+                                        else -> "Found $n payments — review them below"
+                                    },
+                                )
+                            }
+                        },
+                    ) {
+                        androidx.compose.material3.Icon(
+                            androidx.compose.material.icons.Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (checking) "Checking…" else "Check notifications")
+                    }
+                }
+            }
         }
         item(key = "period") {
             SegmentedTabs(
@@ -133,7 +188,7 @@ fun DaybookScreen(
                 onSelect = { vm.setPeriod(PeriodTabs[it]) },
             )
         }
-        if (spotted.isNotEmpty()) {
+        if (spotted.isNotEmpty() && reviewShown) {
             item(key = "review") { PaymentsReviewCard(spotted, state.currencyCode) }
         }
         item(key = "balance") { BalanceCard(state) }

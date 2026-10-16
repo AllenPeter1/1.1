@@ -159,7 +159,6 @@ fun SettingsScreen() {
     var payVersion by remember { mutableIntStateOf(0) }
     val payOn = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.on(context) }
     val payAccess = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.accessGranted(context) }
-    val payMode = remember(resumes, payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.mode(context) }
     val exactOn = remember(resumes) { vm.canUseExactTiming() }
     val batteryOk = remember(resumes) { vm.isBatteryUnrestricted() }
     val lockAvailable = remember(resumes) { AppLock.isAvailable(context) }
@@ -287,8 +286,14 @@ fun SettingsScreen() {
                     payOn && payAccess -> SettingRow(
                         Icons.Rounded.Sms,
                         "Spotting bank payments",
-                        if (payMode == com.allenpeter.dailytracker.data.PaymentSpotter.Mode.QUIET) "On · collected quietly in Daybook to review"
-                        else "On · a notification for each payment",
+                        com.allenpeter.dailytracker.data.PaymentSpotter.Source.entries
+                            .filter { com.allenpeter.dailytracker.data.PaymentSpotter.sourceOn(context, it) }
+                            .joinToString(", ") { it.label } +
+                            " · " + listOfNotNull(
+                                "notify".takeIf { com.allenpeter.dailytracker.data.PaymentSpotter.notifyOn(context) },
+                                "review in Daybook".takeIf { com.allenpeter.dailytracker.data.PaymentSpotter.reviewOn(context) },
+                                "add automatically".takeIf { com.allenpeter.dailytracker.data.PaymentSpotter.autoAddOn(context) },
+                            ).joinToString(", "),
                     ) { dialog = SettingsDialog.PAY_OPTIONS }
                     payOn -> SettingRow(
                         Icons.Rounded.Sms,
@@ -683,38 +688,91 @@ fun SettingsScreen() {
             onDismissRequest = { dialog = SettingsDialog.NONE },
             title = { Text("Bank payments") },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    // Where to read payments from — any mix (at least one stays ticked).
                     Text(
-                        "When Daysum spots a payment:",
+                        "Read payments from:",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    listOf(
-                        com.allenpeter.dailytracker.data.PaymentSpotter.Mode.NOTIFY to "Notify me each time — add with one tap",
-                        com.allenpeter.dailytracker.data.PaymentSpotter.Mode.QUIET to "Collect quietly — review them in Daybook",
-                    ).forEach { (m, label) ->
+                    com.allenpeter.dailytracker.data.PaymentSpotter.Source.entries.forEach { src ->
+                        val on = remember(payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.sourceOn(context, src) }
+                        val othersOn = remember(payVersion) {
+                            com.allenpeter.dailytracker.data.PaymentSpotter.Source.entries.count { it != src && com.allenpeter.dailytracker.data.PaymentSpotter.sourceOn(context, it) }
+                        }
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    com.allenpeter.dailytracker.data.PaymentSpotter.setMode(context, m)
+                                .clickable(enabled = !on || othersOn > 0) {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.setSource(context, src, !on)
                                     payVersion++
                                 }
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            androidx.compose.material3.RadioButton(
-                                selected = payMode == m,
-                                onClick = {
-                                    com.allenpeter.dailytracker.data.PaymentSpotter.setMode(context, m)
+                            androidx.compose.material3.Checkbox(
+                                checked = on,
+                                enabled = !on || othersOn > 0,
+                                onCheckedChange = {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.setSource(context, src, it)
                                     payVersion++
                                 },
                             )
-                            Text(label, style = MaterialTheme.typography.bodyLarge)
+                            Column(Modifier.weight(1f)) {
+                                Text(src.label, style = MaterialTheme.typography.bodyLarge)
+                                Text(src.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "When a payment is spotted:",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    // Any mix. Adding automatically leaves nothing to review; at least one stays ticked.
+                    val nOn = remember(payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.notifyOn(context) }
+                    val rOn = remember(payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.reviewOn(context) }
+                    val aOn = remember(payVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.autoAddOn(context) }
+                    val onCount = listOf(nOn, rOn, aOn).count { it }
+                    listOf(
+                        Triple("Notify me", "A notification for each payment — Add, Edit or Ignore (or Undo when added automatically)", nOn),
+                        Triple("Keep in Daybook to review", if (aOn) "Not needed while payments are added automatically" else "Tick, edit, then add them together", rOn),
+                        Triple("Add automatically", "Straight into the Daybook — duplicates are always skipped", aOn),
+                    ).forEachIndexed { index, (label, detail, on) ->
+                        // Can't untick the last one; "review" can't be ticked while adding automatically.
+                        val enabled = !(on && onCount == 1) && !(index == 1 && aOn)
+                        fun toggle(v: Boolean) {
+                            when (index) {
+                                0 -> com.allenpeter.dailytracker.data.PaymentSpotter.setAction(context, notify = v)
+                                1 -> com.allenpeter.dailytracker.data.PaymentSpotter.setAction(context, review = v)
+                                else -> com.allenpeter.dailytracker.data.PaymentSpotter.setAction(context, auto = v)
+                            }
+                            payVersion++
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = enabled) { toggle(!on) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Checkbox(checked = on, enabled = enabled, onCheckedChange = { toggle(it) })
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.bodyLarge)
+                                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "The same payment is never added twice — even when your bank app, wallet and SMS all report it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             },
             confirmButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Done") } },

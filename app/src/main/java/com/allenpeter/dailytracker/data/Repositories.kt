@@ -468,6 +468,38 @@ class TrackerRepository(
         return id
     }
 
+    /** True when this payment is already in the Daybook (from another app, a paste or a share). */
+    suspend fun hasSimilar(tx: TxEntity, at: Long): Boolean {
+        val ext = tx.externalId
+        if (ext != null && txs.countExternal(ext) > 0) return true
+        val shop = tx.note.substringBefore(" · ").trim()
+        val window = 30 * 60_000L
+        return txs.countSimilar(tx.type, tx.amountCents, tx.epochDay, shop, at - window, at + window) > 0
+    }
+
+    /**
+     * One-time clean-up: the same bank payment added more than once (before duplicates were caught)
+     * — same type, amount, day and note, from bank messages, within 20 minutes. The first one stays.
+     * Returns how many were removed.
+     */
+    suspend fun removeDuplicateBankEntries(): Int {
+        var removed = 0
+        val kept = ArrayList<TxEntity>()
+        txs.smsEntries().forEach { t ->
+            val twin = kept.lastOrNull { k ->
+                k.type == t.type && k.amountCents == t.amountCents && k.epochDay == t.epochDay &&
+                    k.note.trim().equals(t.note.trim(), ignoreCase = true) && kotlin.math.abs(t.createdAt - k.createdAt) <= 20 * 60_000L
+            }
+            if (twin != null) {
+                txs.delete(t)
+                removed++
+            } else {
+                kept += t
+            }
+        }
+        return removed
+    }
+
     /** Adds an entry read from a bank SMS unless that SMS was already added. Returns the new id or null. */
     suspend fun addFromSms(tx: TxEntity): Long? {
         val ext = tx.externalId ?: return null

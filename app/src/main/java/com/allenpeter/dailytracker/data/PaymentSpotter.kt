@@ -72,9 +72,62 @@ object PaymentSpotter {
         if (!on) clear(context)
     }
 
+    // ---- What happens when a payment is spotted (any mix; at least one stays on) ----
+
+    /** A notification for each payment (Add / Edit / Ignore, or "Added · Undo" when adding automatically). */
+    fun notifyOn(context: Context): Boolean = prefs(context).getBoolean("act_notify", mode(context) == Mode.NOTIFY)
+    /** Kept in the Daybook's "to review" card until the user adds or dismisses it. */
+    fun reviewOn(context: Context): Boolean = !autoAddOn(context) && prefs(context).getBoolean("act_review", true)
+    /** Added to the Daybook straight away — no review (duplicates are still skipped). */
+    fun autoAddOn(context: Context): Boolean = prefs(context).getBoolean("act_auto", false)
+
+    /**
+     * Ticks one action on or off, keeping the choices sensible: adding automatically leaves nothing
+     * to review (so that one switches off), and at least one action always stays on.
+     */
+    fun setAction(context: Context, notify: Boolean? = null, review: Boolean? = null, auto: Boolean? = null) {
+        var n = notifyOn(context)
+        var r = prefs(context).getBoolean("act_review", true)
+        var a = autoAddOn(context)
+        notify?.let { n = it }
+        review?.let { r = it; if (it) a = false }
+        auto?.let { a = it; if (it) r = false }
+        if (!n && !r && !a) return // at least one must stay on
+        prefs(context).edit().putBoolean("act_notify", n).putBoolean("act_review", r).putBoolean("act_auto", a).apply()
+    }
+
     fun mode(context: Context): Mode = if (prefs(context).getString("mode", "notify") == "quiet") Mode.QUIET else Mode.NOTIFY
     fun setMode(context: Context, mode: Mode) {
         prefs(context).edit().putString("mode", if (mode == Mode.QUIET) "quiet" else "notify").apply()
+    }
+
+    /** Where payments are read from — the user can tick any mix of these in Settings. */
+    enum class Source(val label: String, val detail: String) {
+        SMS("Bank SMS", "Messages from your bank in your SMS app"),
+        BANK_APP("Bank app alerts", "Notifications from bank apps — ADCB, ENBD, HDFC …"),
+        WALLET("Wallet payments", "Google Wallet, Samsung Wallet — tap-to-pay"),
+    }
+
+    fun sourceOn(context: Context, source: Source): Boolean = prefs(context).getBoolean("src_" + source.name, true)
+    fun setSource(context: Context, source: Source, on: Boolean) {
+        prefs(context).edit().putBoolean("src_" + source.name, on).apply()
+    }
+
+    private val WALLET_APPS = setOf(
+        "com.google.android.apps.walletnfcrel", "com.samsung.android.spay", "com.samsung.android.samsungpay.gear",
+        "com.google.android.apps.nbu.paisa.user", "com.phonepe.app", "net.one97.paytm",
+    )
+    private val SMS_APPS = setOf(
+        "com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms", "com.android.messaging",
+        "com.oneplus.mms", "com.coloros.mms", "com.miui.mms", "com.truecaller", "com.microsoft.android.smsorganizer",
+    )
+
+    /** Which kind of source a notification's app is: the phone's SMS app, a wallet, or (anything else) a bank app. */
+    fun sourceOf(context: Context, packageName: String): Source = when {
+        packageName in WALLET_APPS -> Source.WALLET
+        packageName in SMS_APPS ||
+            packageName == runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(context) }.getOrNull() -> Source.SMS
+        else -> Source.BANK_APP
     }
 
     /** Android's "Notification access" is allowed for Daysum. */
@@ -115,19 +168,67 @@ object PaymentSpotter {
     }
 
     /** A new bank alert. Returns the waiting item, or null if it was seen before. */
-    fun offer(context: Context, id: String, tx: SmsTx, at: Long): Pending? {
+    fun offer(context: Context, id: String, tx: SmsTx, at: Long, last4: String? = null): Pending? {
         load(context)
         synchronized(lock) {
             val seen = seen(context)
             if (id in seen) return null
-            val p = Pending(id, tx.type, tx.amountCents, tx.currency, tx.merchant, tx.payment, tx.category, at)
-            _items.value = (listOf(p) + _items.value).take(MAX_PENDING)
+            // One payment often shows up twice — the bank's alert and the wallet's ("AED 13.00 with
+            // Debit Mastercard ••4086"). Same amount, same card, minutes apart: keep just one, and
+            // take the shop name from whichever had it.
+            val recent = recent(context)
+            val twin = recent.firstOrNull { r ->
+                r.amount == tx.amountCents && r.type == tx.type.name && kotlin.math.abs(r.at - at) <= TWIN_WINDOW_MS &&
+                    (r.last4 == null || last4 == null || r.last4 == last4)
+            }
+            val sig = Recent(id, tx.amountCents, tx.type.name, last4 ?: twin?.last4, at)
             prefs(context).edit()
                 .putString("seen", (listOf(id) + seen).take(MAX_SEEN).joinToString("\n"))
+                .putString("recent", (listOf(sig) + recent).take(MAX_RECENT).joinToString("\n") { it.encode() })
                 .apply()
+            if (twin != null) {
+                val existing = _items.value.firstOrNull { it.id == twin.id }
+                if (existing != null && existing.merchant == null && tx.merchant != null) {
+                    _items.value = _items.value.map { if (it.id == twin.id) it.copy(merchant = tx.merchant, category = tx.category) else it }
+                    save(context)
+                }
+                return null
+            }
+            val p = Pending(id, tx.type, tx.amountCents, tx.currency, tx.merchant, tx.payment, tx.category, at)
+            _items.value = (listOf(p) + _items.value).take(MAX_PENDING)
             save(context)
             return p
         }
+    }
+
+    private const val TWIN_WINDOW_MS = 15 * 60_000L
+    private const val MAX_RECENT = 60
+
+    private data class Recent(val id: String, val amount: Long, val type: String, val last4: String?, val at: Long) {
+        fun encode() = listOf(id, amount, type, last4 ?: "", at).joinToString("|")
+    }
+
+    private fun recent(context: Context): List<Recent> =
+        prefs(context).getString("recent", null)?.split('\n')?.mapNotNull { line ->
+            val f = line.split('|')
+            if (f.size < 5) null else runCatching { Recent(f[0], f[1].toLong(), f[2], f[3].ifBlank { null }, f[4].toLong()) }.getOrNull()
+        }.orEmpty()
+
+    /**
+     * "Check notifications now": looks through the notifications already in the shade (bank app
+     * alerts, wallet payments, bank SMS) and offers any payments not seen yet. Returns how many were
+     * found, or -1 when Daysum isn't allowed to read notifications (or the feature is off).
+     */
+    suspend fun scanNow(context: Context): Int {
+        if (!active(context)) return -1
+        val listener = PaymentListener.instance
+        if (listener == null) {
+            runCatching {
+                NotificationListenerService.requestRebind(ComponentName(context, PaymentListener::class.java))
+            }
+            return -1
+        }
+        return listener.scan(notify = false)
     }
 
     /** Adds the chosen payments to the Daybook. Returns how many were added. */
@@ -140,12 +241,28 @@ object PaymentSpotter {
         var added = 0
         chosen.forEach { p ->
             val entity = capture.toEntity(p.tx, p.id, p.at, SmsCapture.SOURCE_SMS)
-            if (repo.addFromSms(entity) != null) added++
+            // Never twice: the same payment may already be in the Daybook (pasted into the assistant,
+            // shared from Messages, or spotted from another app) — same amount, same day, same shop,
+            // within half an hour.
+            if (!repo.hasSimilar(entity, p.at)) {
+                if (repo.addFromSms(entity) != null) added++
+            }
             Notifications.cancel(context, notificationId(p.id))
         }
         remove(context, chosen.map { it.id }.toSet())
         runCatching { TodayWidget.refresh(context) }
         return added
+    }
+
+    /** Adds one spotted payment right away ("Add automatically"); the new entry's id, or null if it was a duplicate. */
+    suspend fun addNow(context: Context, p: Pending): Long? {
+        val app = context.applicationContext as? DailyTrackerApp ?: return null
+        val entity = app.container.smsCapture.toEntity(p.tx, p.id, p.at, SmsCapture.SOURCE_SMS)
+        val repo = app.container.repository
+        val id = if (repo.hasSimilar(entity, p.at)) null else repo.addFromSms(entity)
+        remove(context, setOf(p.id))
+        runCatching { TodayWidget.refresh(context) }
+        return id
     }
 
     /** The user corrected a spotted payment (amount, or the currency the bank wrote it in). */
@@ -244,46 +361,95 @@ object PaymentSpotter {
  */
 class PaymentListener : NotificationListenerService() {
 
+    override fun onListenerConnected() {
+        instance = this
+        // Payments already sitting in the shade (posted before access was given): offer them quietly.
+        scope.launch { runCatching { scan(notify = false) } }
+    }
+
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val n = sbn ?: return
+        scope.launch { runCatching { handle(n, notify = true) } }
+    }
+
+    /** Every notification now in the shade; returns how many new payments were found. */
+    suspend fun scan(notify: Boolean): Int {
+        val list = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
+        var found = 0
+        list.sortedBy { it.postTime }.forEach { if (handle(it, notify)) found++ }
+        return found
+    }
+
+    /** Reads one notification: a bank SMS, a bank app's alert or a wallet payment. True if it was new. */
+    private suspend fun handle(n: StatusBarNotification, notify: Boolean): Boolean {
         val context = applicationContext
-        if (n.packageName == context.packageName || n.packageName in SKIP_APPS) return
-        if (n.isOngoing || (n.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
-        if (!PaymentSpotter.on(context)) return
-        val extras = n.notification.extras ?: return
+        if (n.packageName == context.packageName || n.packageName in SKIP_APPS) return false
+        if (n.isOngoing || (n.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return false
+        if (!PaymentSpotter.on(context)) return false
+        val extras = n.notification.extras ?: return false
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
         val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n").orEmpty()
-        val bodies = listOf(text, lines).filter { it.isNotBlank() }
-        if (bodies.isEmpty()) return
-        scope.launch {
-            val appCurrency = runCatching { (context as DailyTrackerApp).container.settingsRepository.current().currencyCode }.getOrNull()
-            for (body in bodies) {
-                val parsed = BankSms.parse(body, appCurrency) ?: continue
-                // The same alert is often posted again (updated, re-grouped): one id per message per day.
-                val day = n.postTime / 86_400_000L
-                val id = "ntf:" + Integer.toHexString("${title.lowercase()}|${body.trim()}|$day".hashCode()) + ":" + body.length
-                val pending = PaymentSpotter.offer(context, id, parsed, n.postTime) ?: continue
-                if (PaymentSpotter.mode(context) == PaymentSpotter.Mode.NOTIFY) {
-                    val currency = appCurrency ?: pending.currency ?: "AED"
-                    Notifications.showPaymentSpotted(
+        val bodies = listOf(text, lines).filter { it.isNotBlank() }.distinct()
+        if (bodies.isEmpty()) return false
+        val appCurrency = runCatching { (context as DailyTrackerApp).container.settingsRepository.current().currencyCode }.getOrNull()
+        var foundAny = false
+        for (body in bodies) {
+            // A bank SMS or bank-app alert ("Debit Card XX4086 … was used for AED13.00 at …"),
+            // or a wallet payment ("AED13.00 with ADCB EasyPay Debit Mastercard ••4086", shop in the title).
+            val bank = BankSms.parse(body, appCurrency)
+            val wallet = if (bank == null) BankSms.parseWallet(title, body) else null
+            val parsed = bank ?: wallet ?: continue
+            // Only from the sources the user ticked (Bank SMS / Bank app alerts / Wallet payments).
+            val source = if (wallet != null) PaymentSpotter.Source.WALLET else PaymentSpotter.sourceOf(context, n.packageName)
+            if (!PaymentSpotter.sourceOn(context, source)) continue
+            // The same alert is often posted again (updated, re-grouped): one id per message per day.
+            val day = n.postTime / 86_400_000L
+            val id = "ntf:" + Integer.toHexString("${title.lowercase()}|${body.trim()}|$day".hashCode()) + ":" + body.length
+            val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body)) ?: continue
+            foundAny = true
+            val currency = appCurrency ?: pending.currency ?: "AED"
+            if (PaymentSpotter.autoAddOn(context)) {
+                // "Add automatically": straight into the Daybook, with an "Added · Undo" notification.
+                val txId = PaymentSpotter.addNow(context, pending) ?: continue
+                if (notify && PaymentSpotter.notifyOn(context)) {
+                    Notifications.showSmsAdded(
                         context,
-                        pending,
-                        title = (if (pending.type == TxType.INCOME) "Money received: " else "Payment spotted: ") +
-                            PaymentSpotter.amountText(context, pending, currency).drop(1) +
-                            if (PaymentSpotter.isForeign(pending, currency, context)) " (" + PaymentSpotter.originalText(pending) + ")" else "",
-                        text = listOfNotNull(pending.merchant, PaymentSpotter.detailText(pending).ifBlank { null }).joinToString(" · "),
+                        txId,
+                        (if (pending.type == TxType.INCOME) "Added income " else "Added ") + PaymentSpotter.amountText(context, pending, currency).drop(1),
+                        listOfNotNull(pending.merchant, pending.category).distinct().joinToString(" · ") + " · from a bank alert",
                     )
                 }
+                continue
+            }
+            if (notify && PaymentSpotter.notifyOn(context)) {
+                Notifications.showPaymentSpotted(
+                    context,
+                    pending,
+                    title = (if (pending.type == TxType.INCOME) "Money received: " else "Payment spotted: ") +
+                        PaymentSpotter.amountText(context, pending, currency).drop(1) +
+                        if (PaymentSpotter.isForeign(pending, currency, context)) " (" + PaymentSpotter.originalText(pending) + ")" else "",
+                    text = listOfNotNull(pending.merchant, PaymentSpotter.detailText(pending).ifBlank { null }).joinToString(" · "),
+                )
             }
         }
+        return foundAny
     }
 
-    private companion object {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    companion object {
+        /** The running listener (set while Android has it connected), for "Check notifications now". */
+        @Volatile
+        var instance: PaymentListener? = null
+            private set
+
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** Chat and social apps: a friend writing "paid 50 by card" is not a bank alert. */
-        val SKIP_APPS = setOf(
+        private val SKIP_APPS = setOf(
             "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.thoughtcrime.securesms",
             "com.facebook.orca", "com.facebook.katana", "com.instagram.android", "com.snapchat.android",
             "com.twitter.android", "com.discord", "com.slack", "com.microsoft.teams", "com.google.android.apps.dynamite",
