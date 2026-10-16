@@ -442,19 +442,6 @@ fun SettingsScreen() {
                     onClick = null,
                 )
             }
-            val tour = com.allenpeter.dailytracker.ui.tour.LocalTour.current
-            if (tour != null) {
-                SettingRow(
-                    Icons.Rounded.PlayArrow,
-                    "Take the tour",
-                    "A 1-minute hands-on walk through the app",
-                ) { tour.start() }
-            }
-            SettingRow(
-                Icons.Rounded.Lightbulb,
-                "How to use Daysum",
-                "A quick guide to expenses, income, tasks and the calendar",
-            ) { dialog = SettingsDialog.GUIDE }
         }
 
         // ---- Backup (WhatsApp-style) ----
