@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -36,7 +37,7 @@ import kotlin.math.sin
 
 /** Part of the day, from the clock hour; matches the greeting text. */
 enum class DayPhase(val description: String) {
-    MORNING("Sunrise"),
+    MORNING("Sunrise with birds"),
     AFTERNOON("Sunny afternoon"),
     EVENING("Sunset, the moon coming up"),
     NIGHT("Night sky with the moon and stars");
@@ -55,6 +56,7 @@ private val SunColor = Color(0xFFFDB022)
 private val SunGlow = Color(0x55FDB022)
 private val MoonColor = Color(0xFFF4F1DE)
 private val HillDay = Color(0xFF7CC49A)
+private val HillMorning = Color(0xFF6E9E7E)
 private val HillDusk = Color(0xFF5B4B8A)
 private val HillNight = Color(0xFF1E2A4A)
 
@@ -79,9 +81,12 @@ fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
     val loop = rememberInfiniteTransition(label = "sky")
     val spin by loop.animateFloat(0f, 360f, infiniteRepeatable(tween(24000, easing = LinearEasing)), label = "rays")
     val twinkle by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(1400), RepeatMode.Reverse), label = "stars")
+    // Slow drift for birds (morning) and clouds (afternoon).
+    val drift by loop.animateFloat(0f, 1f, infiniteRepeatable(tween(9000, easing = LinearEasing)), label = "drift")
     val p = scene.value
     val rays = if (reduceMotion) 0f else spin
     val tw = if (reduceMotion) 0.5f else twinkle
+    val dr = if (reduceMotion) 0.35f else drift
 
     Canvas(
         modifier
@@ -90,8 +95,8 @@ fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
             .semantics { contentDescription = phase.description },
     ) {
         when (phase) {
-            DayPhase.MORNING -> morning(p, rays)
-            DayPhase.AFTERNOON -> afternoon(p, rays)
+            DayPhase.MORNING -> morning(p, rays, dr)
+            DayPhase.AFTERNOON -> afternoon(p, rays, dr)
             DayPhase.EVENING -> evening(p, tw)
             DayPhase.NIGHT -> night(p, tw)
         }
@@ -100,22 +105,46 @@ fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
 
 // ---- scenes ----
 
-private fun DrawScope.morning(p: Float, rays: Float) {
-    drawRect(lerp(Color(0xFFFFD8B8), Color(0xFFCFE8FF), p))
+/** Sunrise: a pink-and-peach dawn sky, a big orange sun peeking over the hill, birds flying past. */
+private fun DrawScope.morning(p: Float, rays: Float, drift: Float) {
+    val top = lerp(Color(0xFF8E7CC3), Color(0xFFFF9EAA), p)
+    val bottom = lerp(Color(0xFFFFB38A), Color(0xFFFFE3B8), p)
+    drawRect(Brush.verticalGradient(listOf(top, bottom)))
     val w = size.width
     val horizon = size.height * 0.74f
-    val sunY = lerp(size.height * 0.95f, size.height * 0.42f, p)
-    clipRect(bottom = horizon) { sun(Offset(w * 0.5f, sunY), w * 0.17f, rays, alpha = p) }
-    hill(HillDay, horizon)
+    // The sun only half-rises — it's sunrise, not midday.
+    val sunY = lerp(size.height * 1.0f, size.height * 0.64f, p)
+    clipRect(bottom = horizon) {
+        drawCircle(Color(0x66FFD27A), w * 0.42f, Offset(w * 0.5f, sunY))
+        sun(Offset(w * 0.5f, sunY), w * 0.2f, rays * 0.5f, alpha = 1f, tint = Color(0xFFFF9F43))
+    }
+    hill(HillMorning, horizon)
+    // Two birds gliding across.
+    val bx = lerp(-w * 0.25f, w * 1.2f, drift)
+    bird(Offset(bx, size.height * 0.3f), w * 0.07f, p)
+    bird(Offset(bx - w * 0.16f, size.height * 0.22f), w * 0.05f, p)
 }
 
-private fun DrawScope.afternoon(p: Float, rays: Float) {
-    drawRect(Color(0xFFBFE3FF))
+/** Afternoon: deep blue sky, the sun high in the corner with turning rays, clouds drifting by. */
+private fun DrawScope.afternoon(p: Float, rays: Float, drift: Float) {
+    drawRect(Brush.verticalGradient(listOf(Color(0xFF3E9BFF), Color(0xFFBDE4FF))))
     val w = size.width
-    val scale = 0.7f + 0.3f * p
-    sun(Offset(w * 0.5f, size.height * 0.42f), w * 0.18f * scale, rays, alpha = 1f)
-    cloud(Offset(lerp(-w * 0.2f, w * 0.28f, p), size.height * 0.68f), w * 0.11f)
+    val scale = 0.6f + 0.4f * p
+    sun(Offset(w * 0.7f, size.height * 0.28f), w * 0.17f * scale, rays, alpha = 1f)
+    val c1 = ((drift + 0.15f) % 1f)
+    val c2 = ((drift + 0.65f) % 1f)
+    cloud(Offset(lerp(-w * 0.45f, w * 1.1f, c1), size.height * 0.55f), w * 0.09f)
+    cloud(Offset(lerp(-w * 0.45f, w * 1.1f, c2), size.height * 0.38f), w * 0.065f)
     hill(HillDay, size.height * 0.82f)
+}
+
+private fun DrawScope.bird(c: Offset, span: Float, alpha: Float) {
+    val path = Path().apply {
+        moveTo(c.x - span, c.y)
+        quadraticBezierTo(c.x - span * 0.5f, c.y - span * 0.55f, c.x, c.y)
+        quadraticBezierTo(c.x + span * 0.5f, c.y - span * 0.55f, c.x + span, c.y)
+    }
+    drawPath(path, Color(0xFF5B3A4A).copy(alpha = alpha), style = androidx.compose.ui.graphics.drawscope.Stroke(width = span * 0.22f, cap = StrokeCap.Round))
 }
 
 private fun DrawScope.evening(p: Float, tw: Float) {
@@ -146,8 +175,8 @@ private fun DrawScope.night(p: Float, tw: Float) {
 
 // ---- pieces ----
 
-private fun DrawScope.sun(c: Offset, r: Float, rays: Float, alpha: Float, warm: Boolean = false) {
-    val color = if (warm) Color(0xFFFF8A3D) else SunColor
+private fun DrawScope.sun(c: Offset, r: Float, rays: Float, alpha: Float, warm: Boolean = false, tint: Color? = null) {
+    val color = tint ?: if (warm) Color(0xFFFF8A3D) else SunColor
     drawCircle(SunGlow.copy(alpha = SunGlow.alpha * alpha), r * 1.7f, c)
     if (!warm) {
         rotate(rays, c) {
