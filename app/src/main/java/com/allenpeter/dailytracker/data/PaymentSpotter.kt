@@ -170,10 +170,24 @@ object PaymentSpotter {
     }
 
     /** A new bank alert. Returns the waiting item, or null if it was seen before. */
-    fun offer(context: Context, id: String, tx: SmsTx, at: Long, last4: String? = null): Pending? {
+    fun offer(context: Context, id: String, tx: SmsTx, at: Long, last4: String? = null, again: Boolean = false): Pending? {
         load(context)
         synchronized(lock) {
             val seen = seen(context)
+            if (again && id in seen) {
+                // Seen before but not in the Daybook any more: offer it again — once, and not if the
+                // same payment (or its twin from another app) is already waiting for review.
+                if (_items.value.any { it.id == id }) return null
+                val waitingTwin = _items.value.any {
+                    it.amountCents == tx.amountCents && it.type == tx.type && kotlin.math.abs(it.at - at) <= TWIN_WINDOW_MS
+                }
+                if (waitingTwin) return null
+                val p = Pending(id, tx.type, tx.amountCents, tx.currency, tx.merchant, tx.payment, tx.category, at)
+                _items.value = (listOf(p) + _items.value).take(MAX_PENDING)
+                save(context)
+                rememberSpotted(context, p)
+                return p
+            }
             if (id in seen) return null
             // One payment often shows up twice — the bank's alert and the wallet's ("AED 13.00 with
             // Debit Mastercard ••4086"). Same amount, same card, minutes apart: keep just one, and
@@ -231,7 +245,9 @@ object PaymentSpotter {
             }
             return -1
         }
-        return listener.scan(notify = false)
+        // A manual check also brings back payments seen before but no longer in the Daybook
+        // (ignored, deleted, or lost by restoring an older backup).
+        return listener.scan(notify = false, again = true)
     }
 
     /** Adds the chosen payments to the Daybook. Returns how many were added. */
@@ -426,15 +442,15 @@ class PaymentListener : NotificationListenerService() {
     }
 
     /** Every notification now in the shade; returns how many new payments were found. */
-    suspend fun scan(notify: Boolean): Int {
+    suspend fun scan(notify: Boolean, again: Boolean = false): Int {
         val list = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
         var found = 0
-        list.sortedBy { it.postTime }.forEach { if (handle(it, notify)) found++ }
+        list.sortedBy { it.postTime }.forEach { if (handle(it, notify, again)) found++ }
         return found
     }
 
     /** Reads one notification: a bank SMS, a bank app's alert or a wallet payment. True if it was new. */
-    private suspend fun handle(n: StatusBarNotification, notify: Boolean): Boolean {
+    private suspend fun handle(n: StatusBarNotification, notify: Boolean, again: Boolean = false): Boolean {
         val context = applicationContext
         if (n.packageName == context.packageName || n.packageName in SKIP_APPS) return false
         if (n.isOngoing) return false
@@ -473,7 +489,13 @@ class PaymentListener : NotificationListenerService() {
             // bundled "2 new messages" notification counts once. Wallet alerts keep the title (the shop).
             val key = (if (wallet != null) title.lowercase() + "|" else "") + body.trim()
             val id = "ntf:" + Integer.toHexString("$key|$day".hashCode()) + ":" + body.length
-            val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body)) ?: continue
+            if (again) {
+                // Already in the Daybook (e.g. restored from a backup)? Then there's nothing to bring back.
+                val app = context as? DailyTrackerApp
+                val entity = app?.container?.smsCapture?.toEntity(parsed, id, n.postTime, SmsCapture.SOURCE_SMS)
+                if (entity != null && app.container.repository.hasSimilar(entity, n.postTime)) continue
+            }
+            val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body), again) ?: continue
             foundAny = true
             val currency = appCurrency ?: pending.currency ?: "AED"
             if (PaymentSpotter.autoAddOn(context)) {
