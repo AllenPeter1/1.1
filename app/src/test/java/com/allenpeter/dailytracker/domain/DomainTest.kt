@@ -143,7 +143,7 @@ class DaybookTest {
     }
 
     @Test fun categories() {
-        assertEquals(13, Categories.expense.size)
+        assertEquals(14, Categories.expense.size)
         assertEquals(8, Categories.income.size)
         assertEquals("Loan", CategoryGuess.guess(TxType.EXPENSE, "car loan emi"))
         assertEquals("Loan", CategoryGuess.guess(TxType.INCOME, "personal loan"))
@@ -821,5 +821,55 @@ class UaePaymentsTest {
         assertNull(BankSms.parse("Your Cr.Card XXX1234 payment of AED 30.00 at TALABAT was declined due to insufficient limit.", "AED"))
         assertNull(BankSms.parse("I paid AED 50 to him for lunch", "AED"))
         assertNull(BankSms.parse("Sent you AED 100 for the tickets", "AED"))
+    }
+}
+
+/** Credit card bills, AutoPay, bill payments and IOB's two-SMS payments. */
+class BillsAndAutoPayTest {
+    private fun p(text: String, base: String = "INR") = requireNotNull(BankSms.parse(text, base)) { "Not read: $text" }
+
+    @Test fun cardBills() {
+        p("Payment of AED 3,500.00 has been received on your ADCB Credit Card XXX1234. Thank you.", "AED").let {
+            assertEquals(TxType.EXPENSE, it.type); assertEquals(350000, it.amountCents); assertEquals(Categories.CARD_BILL, it.category)
+            assertEquals("ADCB credit card", it.merchant)
+        }
+        assertEquals(Categories.CARD_BILL, p("AED 3,500.00 transferred from acc. XXX810001 to your credit card XXX1234 on 15/10/2026.", "AED").category)
+        assertEquals(Categories.CARD_BILL, p("Rs.25,000.00 debited from A/c XX1234 on 15-10-26 towards ICICI Bank Credit Card XX5678 payment.").category)
+        p("Dear Customer, we have received payment of INR 12,500.00 on your HDFC Bank Credit Card ending 4321 on 15-10-2026.").let {
+            assertEquals(TxType.EXPENSE, it.type); assertEquals(Categories.CARD_BILL, it.category)
+        }
+        // A card purchase is still a normal expense.
+        assertEquals("Groceries", p("Your Cr.Card XXX1234 was used for AED45.50 on 15/10/2026 at CARREFOUR MOE,DUBAI-AE.", "AED").category)
+        assertTrue(Categories.CARD_BILL in Categories.NOT_COUNTED)
+    }
+
+    @Test fun autoPayAndBills() {
+        assertEquals(19900L, p("AutoPay of ₹199 for Netflix executed successfully").amountCents)
+        assertEquals("Spotify", p("Your AutoPay payment of ₹149 to Spotify was successful").merchant)
+        assertEquals(124000L, p("Electricity bill of ₹1,240 paid successfully for TNEB").amountCents)
+        assertEquals("Jio", p("Recharge of ₹299 for Jio 98XXXXXX12 successful").merchant)
+        assertNull(BankSms.parse("UPI-Mandate: Rs 199.00 will be debited on 16-10-26 for Netflix from A/c XX1234", "INR"))
+        assertNull(BankSms.parse("Your electricity bill of ₹1,240 is due on 20 Oct", "INR"))
+    }
+
+    @Test fun iobPayee() {
+        assertEquals("Monish S", p("Your a/c XXXXX01 debited for payee MONISH S for Rs. 26000.00 on 2026-10-19, ref 931740457293.If not you, report to your bank immediately-IOB.").merchant)
+        assertEquals(2600000L, p("Rs.26000.00 Debited from SB-xxx3601 AcBal:99.98 CLRBal:99.98 [UPI-MONISH S] -IOB").amountCents)
+    }
+}
+
+/** PhonePe "2 new completed transaction updates": two payments in one notification. */
+class BundledPaymentsTest {
+    @Test fun phonePeBundle() {
+        val text = "· RAGAPRIYA S has sent ₹1,000 to your bank account Indian Overseas Bank-3601\n· ₹26,000 has been sent to monishsuresh333@okicici"
+        val parts = BankSms.splitPayments(text)
+        assertEquals(2, parts.size)
+        val inMoney = BankSms.parse(parts[0], "AED")!!
+        assertEquals(TxType.INCOME, inMoney.type); assertEquals(100000, inMoney.amountCents); assertEquals("Ragapriya S", inMoney.merchant)
+        val outMoney = BankSms.parse(parts[1], "AED")!!
+        assertEquals(TxType.EXPENSE, outMoney.type); assertEquals(2600000, outMoney.amountCents); assertEquals("Monishsuresh", outMoney.merchant)
+        // A normal bank SMS with a balance is never split.
+        assertEquals(1, BankSms.splitPayments("Rs.26000.00 Debited from SB-xxx3601 AcBal:99.98 CLRBal:99.98 [UPI-MONISH S] -IOB").size)
+        assertEquals(1, BankSms.splitPayments("Purchase of AED 54.75 with Debit Card ending 1234 at LULU. Avl Balance is AED 3,210.50.").size)
     }
 }

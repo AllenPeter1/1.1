@@ -71,7 +71,7 @@ data class TxEntity(
 )
 
 /** Counts in the main-currency totals: not another currency, and not a transfer between currencies. */
-val TxEntity.inMainTotals: Boolean get() = currency == null && category != "Transfer"
+val TxEntity.inMainTotals: Boolean get() = currency == null && category !in com.allenpeter.dailytracker.domain.Categories.NOT_COUNTED
 
 /** One currency's totals in a period: money in and out, and transfers sent and received. */
 data class CurrencyTotals(
@@ -159,28 +159,28 @@ interface TxDao {
     fun observeBetween(fromDay: Long, toDay: Long): Flow<List<TxEntity>>
 
     /** Total expenses in a day range (used for budget, insights and Home). */
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category NOT IN ('Transfer', 'Card bill') AND epochDay BETWEEN :fromDay AND :toDay")
     fun observeSpent(fromDay: Long, toDay: Long): Flow<Long>
 
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category NOT IN ('Transfer', 'Card bill') AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun spent(fromDay: Long, toDay: Long): Long
 
     @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND category = :category AND currency IS NULL AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun spentIn(category: String, fromDay: Long, toDay: Long): Long
 
-    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay")
+    @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND currency IS NULL AND category NOT IN ('Transfer', 'Card bill') AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun earned(fromDay: Long, toDay: Long): Long
 
     @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'INCOME' AND category = :category AND currency IS NULL AND epochDay BETWEEN :fromDay AND :toDay")
     suspend fun earnedIn(category: String, fromDay: Long, toDay: Long): Long
 
-    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL")
+    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL AND category != 'Card bill'")
     suspend fun balanceOnce(): Long
 
     @Query(
         """
         SELECT category, SUM(amountCents) AS total FROM transactions
-        WHERE type = 'EXPENSE' AND currency IS NULL AND category != 'Transfer' AND epochDay BETWEEN :fromDay AND :toDay
+        WHERE type = 'EXPENSE' AND currency IS NULL AND category NOT IN ('Transfer', 'Card bill') AND epochDay BETWEEN :fromDay AND :toDay
         GROUP BY category ORDER BY total DESC
         """
     )
@@ -205,15 +205,15 @@ interface TxDao {
     suspend fun countExternal(externalId: String): Int
 
     /** All-time balance in the main currency: income minus expenses (transfers out included). */
-    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL")
+    @Query("SELECT COALESCE(SUM(CASE WHEN type = 'INCOME' THEN amountCents ELSE -amountCents END), 0) FROM transactions WHERE currency IS NULL AND category != 'Card bill'")
     fun observeBalance(): Flow<Long>
 
     /** Per currency in a day range: money in, money out, transfers received and sent. */
     @Query(
         """
         SELECT COALESCE(currency, '') AS currency,
-            COALESCE(SUM(CASE WHEN type = 'INCOME' AND category != 'Transfer' THEN amountCents ELSE 0 END), 0) AS income,
-            COALESCE(SUM(CASE WHEN type = 'EXPENSE' AND category != 'Transfer' THEN amountCents ELSE 0 END), 0) AS expense,
+            COALESCE(SUM(CASE WHEN type = 'INCOME' AND category NOT IN ('Transfer', 'Card bill') THEN amountCents ELSE 0 END), 0) AS income,
+            COALESCE(SUM(CASE WHEN type = 'EXPENSE' AND category NOT IN ('Transfer', 'Card bill') THEN amountCents ELSE 0 END), 0) AS expense,
             COALESCE(SUM(CASE WHEN type = 'INCOME' AND category = 'Transfer' THEN amountCents ELSE 0 END), 0) AS transferIn,
             COALESCE(SUM(CASE WHEN type = 'EXPENSE' AND category = 'Transfer' THEN amountCents ELSE 0 END), 0) AS transferOut
         FROM transactions WHERE epochDay BETWEEN :fromDay AND :toDay

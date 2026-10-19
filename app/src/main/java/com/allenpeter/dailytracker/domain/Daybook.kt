@@ -33,6 +33,8 @@ object Categories {
         Category("Travel", 0xFF067647, "travel"),
         /** EMI / loan repayment. */
         Category("Loan", 0xFF8A5300, "bank"),
+        /** Paying the credit card bill — shown, but not counted: the card purchases already are. */
+        Category(CARD_BILL, 0xFF475467, "card", "Card bill"),
         Category("Other", 0xFF5D6679, "other"),
     )
 
@@ -59,6 +61,12 @@ object Categories {
 
     /** Money moved between the user's own currencies (AED → INR). Not spending, not income. */
     const val TRANSFER = "Transfer"
+
+    /** Credit card bill payments: listed in the Daybook but left out of Money out and the net. */
+    const val CARD_BILL = "Card bill"
+
+    /** Categories that are shown but never added to the totals. */
+    val NOT_COUNTED = setOf(TRANSFER, CARD_BILL)
     val Transfer = Category(TRANSFER, 0xFF3E4784, "transfer")
 }
 

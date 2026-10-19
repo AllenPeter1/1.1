@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Flight
@@ -102,6 +103,7 @@ fun categoryIcon(key: String): ImageVector = when (key) {
     "gift" -> Icons.Rounded.CardGiftcard
     "refund" -> Icons.Rounded.Replay
     "bank" -> Icons.Rounded.AccountBalance
+    "card" -> Icons.Rounded.CreditCard
     else -> Icons.Rounded.Category
 }
 

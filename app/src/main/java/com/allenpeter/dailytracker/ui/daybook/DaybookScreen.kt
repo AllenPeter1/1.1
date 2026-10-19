@@ -24,6 +24,7 @@ import com.allenpeter.dailytracker.ui.components.DonutChart
 import com.allenpeter.dailytracker.ui.components.Slice
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -119,13 +120,37 @@ fun DaybookScreen(
     }
     val spotterOn = remember(spotterResumes) { com.allenpeter.dailytracker.data.PaymentSpotter.active(spottedContext) }
     // The "to review" card shows unless the user chose notifications only (or adding automatically).
-    val reviewShown = remember(spotterResumes) {
+    // After "Check notifications" the found payments always show here, whatever the setting.
+    var scannedNow by remember { mutableStateOf(false) }
+    val reviewShown = scannedNow || remember(spotterResumes) {
         com.allenpeter.dailytracker.data.PaymentSpotter.reviewOn(spottedContext) ||
             !com.allenpeter.dailytracker.data.PaymentSpotter.notifyOn(spottedContext)
     }
+    /** Payments spotted earlier but not in the Daybook (ignored or deleted) — offered to bring back. */
+    var missed by remember { mutableStateOf<List<com.allenpeter.dailytracker.data.PaymentSpotter.Pending>?>(null) }
+    var scanMessage by remember { mutableStateOf("") }
     val autoAdd = remember(spotterResumes) { com.allenpeter.dailytracker.data.PaymentSpotter.autoAddOn(spottedContext) }
     var checking by remember { mutableStateOf(false) }
     val scanScope = androidx.compose.runtime.rememberCoroutineScope()
+
+    missed?.let { list ->
+        BringBackDialog(
+            message = scanMessage,
+            payments = list,
+            currency = state.currencyCode,
+            onBringBack = { p ->
+                missed = list - p
+                scanScope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.allenpeter.dailytracker.data.PaymentSpotter.bringBack(spottedContext, p)
+                    }
+                    messenger.show(if (ok) "Added back to your Daybook" else "It's already in your Daybook")
+                }
+                if (list.size == 1) missed = null
+            },
+            onDismiss = { missed = null },
+        )
+    }
 
     fun deleteWithUndo(tx: TxEntity) {
         vm.delete(tx)
@@ -157,17 +182,25 @@ fun DaybookScreen(
                                 val n = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                     com.allenpeter.dailytracker.data.PaymentSpotter.scanNow(spottedContext)
                                 }
+                                val gone = if (n < 0) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.notInDaybook(spottedContext)
+                                }
                                 checking = false
-                                messenger.show(
-                                    when {
-                                        n < 0 -> "Daysum can't read notifications yet — open Settings → Spot bank payments"
-                                        n == 0 -> "No new payments in your notifications"
-                                        autoAdd && n == 1 -> "Added 1 payment to your Daybook"
-                                        autoAdd -> "Added $n payments to your Daybook"
-                                        n == 1 -> "Found 1 payment — review it below"
-                                        else -> "Found $n payments — review them below"
-                                    },
-                                )
+                                if (n > 0) scannedNow = true
+                                val text = when {
+                                    n < 0 -> "Daysum can't read notifications yet — open Settings → Spot bank payments"
+                                    n == 0 -> "No new payments in your notifications"
+                                    autoAdd && n == 1 -> "Added 1 payment to your Daybook"
+                                    autoAdd -> "Added $n payments to your Daybook"
+                                    n == 1 -> "Found 1 payment — review it below"
+                                    else -> "Found $n payments — review them below"
+                                }
+                                if (gone.isNotEmpty()) {
+                                    scanMessage = text
+                                    missed = gone
+                                } else {
+                                    messenger.show(text)
+                                }
                             }
                         },
                     ) {
@@ -728,4 +761,59 @@ private fun LegendRow(color: androidx.compose.ui.graphics.Color, label: String, 
         }
         Text(pct, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+
+/** "Check notifications" also lists payments spotted in the last 30 days that aren't in the Daybook. */
+@Composable
+private fun BringBackDialog(
+    message: String,
+    payments: List<com.allenpeter.dailytracker.data.PaymentSpotter.Pending>,
+    currency: String,
+    onBringBack: (com.allenpeter.dailytracker.data.PaymentSpotter.Pending) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val dayFmt = remember { java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, h:mm a") }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Bring back a payment?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "$message.\n\nThese bank payments were spotted in the last 30 days but aren't in your Daybook — ignored or deleted. Add any of them back:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.foundation.lazy.LazyColumn(
+                    Modifier.heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(payments, key = { it.id }) { p ->
+                        val income = p.type == com.allenpeter.dailytracker.domain.TxType.INCOME
+                        androidx.compose.foundation.layout.Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.amountText(context, p, currency) +
+                                        (if (com.allenpeter.dailytracker.data.PaymentSpotter.isForeign(p, currency, context)) " (" + com.allenpeter.dailytracker.data.PaymentSpotter.originalText(p) + ")" else ""),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (income) Tracker.colors.income else Tracker.colors.expense,
+                                )
+                                Text(
+                                    listOfNotNull(p.merchant, p.category).joinToString(" · ") + " · " +
+                                        java.time.Instant.ofEpochMilli(p.at).atZone(java.time.ZoneId.systemDefault()).format(dayFmt),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            androidx.compose.material3.TextButton(onClick = { onBringBack(p) }) { Text("Add back") }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }

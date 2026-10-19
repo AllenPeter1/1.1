@@ -54,8 +54,12 @@ object BankSms {
      */
     fun parse(body: String, base: String? = null): SmsTx? {
         val low = body.lowercase().replace('\n', ' ')
-        if (IGNORE.containsMatchIn(low)) return null
+        if (ignored(low)) return null
         if (!BANKISH.containsMatchIn(low)) return parseUpiApp(body, base)
+        cardBill(body, low, base)?.let { return it }
+        // UPI-app wording that mentions "your bank account": "RAGAPRIYA S has sent ₹1,000 to your bank account …"
+        // (money in) and "₹26,000 has been sent to monish@okicici" (money out).
+        if (UPI_APP_STYLE.containsMatchIn(low)) parseUpiApp(body, base)?.let { return it }
         val isDebit = DEBIT.containsMatchIn(low)
         val isCredit = CREDIT.containsMatchIn(low)
         if (!isDebit && !isCredit) return null
@@ -120,6 +124,9 @@ object BankSms {
         val stop = "(?=\\s+on\\b|\\s+dated\\b|\\s+ref(?:no|\\b)|\\s+if\\b|\\s+not you|\\s+avl|\\s+upi\\b|\\s+via\\b|\\s+using\\b|\\s+avl\\b|\\s+txn\\b|\\s+for\\b|\\.\\s|\\. |,|;|\\(|\\s-\\s|$)"
         val patterns = buildList {
             if (type == TxType.EXPENSE) {
+                // IOB: "debited for payee RAGAPRIYA S for Rs. 1500.00" / "[UPI-MONISH S]"
+                add(Regex("\\bpayee\\s+([a-z0-9][a-z0-9&'. _-]{1,40}?)$stop"))
+                add(Regex("\\[(?:upi|neft|imps|rtgs)[-/:]\\s*([a-z][a-z0-9&'. _-]{1,40}?)\\]"))
                 add(Regex("\\bat\\s+([a-z0-9][a-z0-9&'.* _/-]{1,40}?)$stop"))
                 add(Regex("\\bto\\s+(?:vpa\\s+)?(?:(?:mr|mrs|ms|dr|shri|smt|m/s)\\.?\\s+)?([a-z0-9][a-z0-9&'.@* _/-]{1,40}?)$stop"))
                 // ICICI: "debited for Rs 349.00 on 15-Oct-26; NETFLIX credited."
@@ -156,7 +163,9 @@ object BankSms {
             // A UPI id: keep the readable part, drop digits that are just phone numbers or codes.
             name = name.substringBefore('@').replace(Regex("[._-]+"), " ").replace(Regex("\\d+"), " ").replace(Regex("\\s+"), " ").trim()
         }
-        name = name.trimEnd('.', ',', ' ')
+        // Masked phone / account numbers ("Jio 98XXXXXX12", "Card XX4321") are not part of the name.
+        name = name.replace(Regex("\\b[0-9]*[xX*•]{2,}[0-9]*\\b"), " ").replace(Regex("\\s+"), " ")
+        name = name.trimEnd('.', ',', ' ', '-')
         if (name.length < 2 || NOT_A_NAME.containsMatchIn(name) || name.none(Char::isLetter)) return null
         return prettify(name)
     }
@@ -171,6 +180,51 @@ object BankSms {
         }
     }
 
+    private val SUCCESS = Regex("\\b(successful|successfully|success|executed|completed|paid)\\b")
+
+    /**
+     * Splits a notification that lists several payments into one text per payment — on new lines
+     * or "·" / "•" bullets — but only when it really has more than one amount; a normal SMS stays whole.
+     */
+    fun splitPayments(text: String): List<String> {
+        val amounts = Regex("(?<![\\p{L}])($CUR)\\s*\\d|\\d\\s*($CUR)(?![\\p{L}])").findAll(text.lowercase()).count()
+        if (amounts < 2) return listOf(text)
+        val parts = text.split(Regex("\\n+|\\s*[·•]\\s+|^\\s*[·•]\\s*")).map { it.trim() }.filter { it.isNotEmpty() }
+        return if (parts.size > 1) parts else listOf(text)
+    }
+
+    /** OTPs, offers, reminders … — but "Electricity bill of ₹1,240 paid successfully" is a payment, not a bill reminder. */
+    private fun ignored(low: String): Boolean {
+        val success = SUCCESS.containsMatchIn(low)
+        return IGNORE.findAll(low).any { !(success && it.value == "bill of") }
+    }
+
+    private val UPI_APP_STYLE = Regex("\\bhas (?:been )?(?:sent|paid|received|credited)\\b|\\b(?:paid|sent) you\\b")
+
+    private val CARD_WORD = Regex("\\b(credit\\s*card|cr\\.?\\s*card|card\\s*bill|cc bill)\\b")
+    private val CARD_PURCHASE = Regex("\\b(was used|used for|used at|spent|purchase|purchased|txn at|transaction at|pos|declined)\\b")
+    private val CARD_BILL = Regex(
+        "(payment|repayment).{0,70}\\b(received|credited|towards|on your|to your|successful)\\b|" +
+            "\\b(received|credited)\\b.{0,40}\\bpayment\\b|\\bbill payment\\b|\\bcard bill\\b|" +
+            "\\b(towards|to your|to)\\s+(?:your\\s+)?[a-z ]{0,25}credit\\s*card|\\bpaid\\b.{0,40}credit\\s*card|" +
+            "\\btransferred\\b.{0,60}credit\\s*card",
+    )
+
+    /**
+     * Paying a credit card bill — from the bank ("debited … towards ICICI Credit Card"), the card
+     * ("Payment of AED 3,500.00 has been received on your ADCB Credit Card") or a UPI app.
+     * Always money out, filed as "Card bill" so it isn't counted twice with the card purchases.
+     */
+    private fun cardBill(body: String, low: String, base: String?): SmsTx? {
+        if (!CARD_WORD.containsMatchIn(low) || CARD_PURCHASE.containsMatchIn(low) || !CARD_BILL.containsMatchIn(low)) return null
+        val amount = findAmount(low, base) ?: return null
+        // "ADCB Credit Card", "ICICI Bank Credit Card", "HDFC Credit Card bill" → "ADCB credit card".
+        val bank = Regex("\\b([a-z]{2,12})(?:\\s+bank)?\\s+(?:credit\\s*card|cr\\.?\\s*card)").find(low)?.groupValues?.get(1)
+            ?.takeIf { it !in setOf("your", "the", "my", "a", "of", "on", "to", "towards", "for", "bank") }
+        val name = (bank?.let { (if (it.length <= 5) it.uppercase() else it.replaceFirstChar(Char::uppercase)) + " credit card" }) ?: "Credit card"
+        return SmsTx(TxType.EXPENSE, amount.first, amount.second, name, Payment.BANK, Categories.CARD_BILL)
+    }
+
     /**
      * UPI app notifications (Google Pay, PhonePe, Paytm, BHIM, CRED …), which have no bank words:
      *   "Paid ₹500 to Swiggy", "₹250 paid to Zomato", "Sent Rs.120 to Ravi Kumar",
@@ -179,11 +233,13 @@ object BankSms {
      */
     fun parseUpiApp(text: String, base: String? = null): SmsTx? {
         val low = text.lowercase().replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
-        if (IGNORE.containsMatchIn(low)) return null
+        val success = SUCCESS.containsMatchIn(low)
+        if (ignored(low)) return null
+        if (CARD_WORD.containsMatchIn(low)) cardBill(text, low, base)?.let { return it }
         if (Regex("\\b(request|requested|requesting|collect|pending|processing|reminder|due)\\b").containsMatchIn(low)) return null
         val amt = "(?:($CUR)\\s*$NUM|$NUM\\s*($CUR)(?![\\p{L}]))"
         val name = "((?:(?:mr|mrs|ms|dr)\\.?\\s)?[\\p{L}0-9](?:[\\p{L}0-9&'@ _-]|\\.(?!\\s)){0,40}?)"
-        val end = "(?=\\s*(?:$|[.,!|·•(]|\\s(?:on|via|using|for|from your|from a/c|upi|ref|txn|at \\d|successfully)\\b))"
+        val end = "(?=\\s*(?:$|[.,!|·•(]|\\s(?:on|via|using|for|from your|from a/c|upi|ref|txn|at \\d|successfully|successful|is|was|has|executed|paid|done)\\b))"
         // Each phrase must open a sentence, so "I paid AED 50 to him" in a chat doesn't count.
         val start = "(?:^|[.!:|·•]\\s*)"
         data class Hit(val type: TxType, val cur: String, val num: String, val who: String)
@@ -199,6 +255,24 @@ object BankSms {
                 Hit(TxType.INCOME, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
             // "₹1,000 received from Anita"
             Regex("$start$amt\\s+received\\s+from\\s+$name$end") to { m ->
+                Hit(TxType.INCOME, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // PhonePe / GPay AutoPay, bills and recharges — only when it says it went through:
+            // "AutoPay of ₹199 for Netflix executed successfully", "Your AutoPay payment of ₹149 to Spotify was successful",
+            // "Payment of ₹1,240 for TANGEDCO electricity bill is successful", "Recharge of ₹299 for Jio 98XX12 successful"
+            Regex("$start(?:your\\s+)?(?:auto\\s?pay|bill payment|payment|recharge|[a-z]+ bill)(?:\\s+payment)?\\s+of\\s+$amt\\s+(?:for|to|towards)\\s+$name$end") to { m ->
+                if (!success) Hit(TxType.EXPENSE, "", "", "") else
+                Hit(TxType.EXPENSE, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "Electricity bill of ₹1,240 paid successfully for TNEB"
+            Regex("$start(?:[a-z]+\\s+)?bill of\\s+$amt\\s+paid(?:\\s+successfully)?\\s+(?:for|to)\\s+$name$end") to { m ->
+                Hit(TxType.EXPENSE, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "RAGAPRIYA S has sent ₹1,000 to your bank account Indian Overseas Bank-3601" — money in
+            Regex("$start$name\\s+has\\s+(?:sent|paid|transferred)\\s+(?:you\\s+)?$amt(?:\\s+to\\s+your\\b|\\s*$|[.,])") to { m ->
+                Hit(TxType.INCOME, m.groupValues[2] + m.groupValues[5], m.groupValues[3] + m.groupValues[4], m.groupValues[1]) },
+            // "₹26,000 has been sent to monishsuresh333@okicici" — money out
+            Regex("$start$amt\\s+has been\\s+(?:sent|paid|transferred)\\s+(?:successfully\\s+)?to\\s+$name$end") to { m ->
+                Hit(TxType.EXPENSE, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
+            // "₹1,000 has been received from Anita" / "₹1,000 has been credited … from Anita"
+            Regex("$start$amt\\s+has been\\s+(?:received|credited)(?:\\s+to your [a-z ]{0,30}?)?\\s+from\\s+$name$end") to { m ->
                 Hit(TxType.INCOME, m.groupValues[1] + m.groupValues[4], m.groupValues[2] + m.groupValues[3], m.groupValues[5]) },
             // "Anita paid you ₹1,000" / "Anita sent you ₹1,000"
             Regex("$start$name\\s+(?:has\\s+)?(?:paid|sent)\\s+you\\s+$amt") to { m ->

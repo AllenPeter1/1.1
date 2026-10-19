@@ -199,6 +199,7 @@ object PaymentSpotter {
             val p = Pending(id, tx.type, tx.amountCents, tx.currency, tx.merchant, tx.payment, tx.category, at)
             _items.value = (listOf(p) + _items.value).take(MAX_PENDING)
             save(context)
+            rememberSpotted(context, p)
             return p
         }
     }
@@ -332,6 +333,52 @@ object PaymentSpotter {
     private fun seen(context: Context): List<String> =
         prefs(context).getString("seen", null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
 
+    // ---- Every payment spotted in the last 30 days, so a removed or ignored one can be brought back ----
+
+    private const val MAX_HISTORY = 150
+
+    private fun history(context: Context): List<Pending> {
+        val raw = prefs(context).getString("history", null) ?: return emptyList()
+        val since = System.currentTimeMillis() - KEEP_DAYS * 86_400_000L
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { fromJson(arr.getJSONObject(it)) }.filter { it.at >= since }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun rememberSpotted(context: Context, p: Pending) {
+        val list = (listOf(p) + history(context).filterNot { it.id == p.id }).take(MAX_HISTORY)
+        val arr = JSONArray()
+        list.forEach { arr.put(toJson(it)) }
+        prefs(context).edit().putString("history", arr.toString()).apply()
+    }
+
+    /**
+     * Payments spotted in the last 30 days that are neither waiting for review nor in the Daybook —
+     * ignored, dismissed, or deleted by mistake. Newest first.
+     */
+    suspend fun notInDaybook(context: Context): List<Pending> {
+        load(context)
+        val app = context.applicationContext as? DailyTrackerApp ?: return emptyList()
+        val capture = app.container.smsCapture
+        val repo = app.container.repository
+        val waiting = _items.value.map { it.id }.toSet()
+        return history(context)
+            .filter { it.id !in waiting }
+            .filter { p -> !repo.hasSimilar(capture.toEntity(p.tx, p.id, p.at, SmsCapture.SOURCE_SMS), p.at) }
+            .sortedByDescending { it.at }
+    }
+
+    /** Puts a removed payment back in the Daybook. True if it was added. */
+    suspend fun bringBack(context: Context, p: Pending): Boolean {
+        load(context)
+        synchronized(lock) {
+            if (_items.value.none { it.id == p.id }) _items.value = listOf(p) + _items.value
+            save(context)
+        }
+        return add(context, listOf(p.id)) > 0
+    }
+
     private fun save(context: Context) {
         val arr = JSONArray()
         _items.value.forEach { arr.put(toJson(it)) }
@@ -390,13 +437,22 @@ class PaymentListener : NotificationListenerService() {
     private suspend fun handle(n: StatusBarNotification, notify: Boolean): Boolean {
         val context = applicationContext
         if (n.packageName == context.packageName || n.packageName in SKIP_APPS) return false
-        if (n.isOngoing || (n.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return false
+        if (n.isOngoing) return false
         if (!PaymentSpotter.on(context)) return false
         val extras = n.notification.extras ?: return false
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
-        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n").orEmpty()
-        val bodies = listOf(text, lines).filter { it.isNotBlank() }.distinct()
+        // Several SMS at once: Messages bundles them in one notification. Read every message in it
+        // (MessagingStyle), every line of an inbox-style summary, and the latest text.
+        val messages = runCatching {
+            extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.mapNotNull { (it as? android.os.Bundle)?.getCharSequence("text")?.toString() }
+        }.getOrNull().orEmpty()
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }.orEmpty()
+        // One notification can list several payments ("2 new completed transaction updates" in PhonePe:
+        // "· RAGAPRIYA S has sent ₹1,000 …  · ₹26,000 has been sent to …"): read each one on its own.
+        val bodies = (messages + lines + text)
+            .flatMap { BankSms.splitPayments(it) }
+            .map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (bodies.isEmpty()) return false
         val appCurrency = runCatching { (context as DailyTrackerApp).container.settingsRepository.current().currencyCode }.getOrNull()
         var foundAny = false
@@ -413,7 +469,10 @@ class PaymentListener : NotificationListenerService() {
             if (!PaymentSpotter.sourceOn(context, source)) continue
             // The same alert is often posted again (updated, re-grouped): one id per message per day.
             val day = n.postTime / 86_400_000L
-            val id = "ntf:" + Integer.toHexString("${title.lowercase()}|${body.trim()}|$day".hashCode()) + ":" + body.length
+            // Keyed on the message itself (not the title), so the same SMS seen alone and inside a
+            // bundled "2 new messages" notification counts once. Wallet alerts keep the title (the shop).
+            val key = (if (wallet != null) title.lowercase() + "|" else "") + body.trim()
+            val id = "ntf:" + Integer.toHexString("$key|$day".hashCode()) + ":" + body.length
             val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body)) ?: continue
             foundAny = true
             val currency = appCurrency ?: pending.currency ?: "AED"
