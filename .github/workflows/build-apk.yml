@@ -1,10 +1,15 @@
 # Builds an installable test APK on every push (and on demand from the Actions tab).
-# Download it from the run's "Artifacts" section: daysum-apk → Daysum-<version>.apk
+# Download it from the repository's Releases → "Latest test build" → Daysum-<version>.apk
+# (Releases don't use the Actions artifact storage, so the build never fails on a full quota.)
 name: Build APK
 
 on:
   push:
   workflow_dispatch:
+
+permissions:
+  contents: write   # publish the APK as the "test-build" release
+  actions: write    # delete old build artifacts to free storage
 
 jobs:
   build:
@@ -47,8 +52,22 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk "out/Daysum-${VERSION}.apk"
           ls -la out
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: daysum-apk
-          path: out/*.apk
-          if-no-files-found: error
+      - name: Publish the APK (Releases → Latest test build)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          gh release delete test-build --yes --cleanup-tag 2>/dev/null || true
+          gh release create test-build out/*.apk \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Latest test build · Daysum $VERSION" \
+            --notes "Built from ${GITHUB_SHA::7} on $(date -u '+%d %b %Y %H:%M') UTC. Download Daysum-$VERSION.apk below and install it on your phone."
+
+      - name: Free old artifact storage
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" --jq '.artifacts[].id' | while read -r id; do
+            gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id" || true
+          done
