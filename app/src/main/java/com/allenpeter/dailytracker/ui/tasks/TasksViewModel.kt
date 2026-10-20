@@ -74,16 +74,22 @@ class TasksViewModel(
         money,
         settingsRepository.settings,
     ) { everything, (t, chosenList, _), day, (spentDay, spentMonth), settings ->
-        // List chips (Personal, Work …) only for lists that still have something to do: once every
-        // task in "Personal" is done, its chip goes away (and the filter resets to All).
-        val lists = everything.filter { !it.done }.mapNotNull { it.listName?.takeIf { n -> n.isNotBlank() } }.distinct().sorted()
-        val selectedList = chosenList?.takeIf { it in lists }
-        val all = if (selectedList == null) everything else everything.filter { it.listName == selectedList }
         val e = day.toEpochDay()
         fun inToday(task: TaskEntity): Boolean {
             val d = task.epochDay
             return d == e || (!task.done && (d == null || d < e))
         }
+        // List chips (Personal, Work …) only for lists that have tasks in the tab being shown:
+        // Today shows lists with something still to do today, Upcoming the lists of later tasks,
+        // Done the lists of finished ones. A "Shopping" task next Saturday doesn't add a chip to Today.
+        val inTab = when (t) {
+            TaskTab.TODAY -> everything.filter { inToday(it) && !it.done }
+            TaskTab.UPCOMING -> everything.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
+            TaskTab.DONE -> everything.filter { it.done }
+        }
+        val lists = inTab.mapNotNull { it.listName?.takeIf { n -> n.isNotBlank() } }.distinct().sorted()
+        val selectedList = chosenList?.takeIf { it in lists }
+        val all = if (selectedList == null) everything else everything.filter { it.listName == selectedList }
         val todayList = all.filter(::inToday)
         val upcoming = all.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
         val done = all.filter { it.done }.sortedByDescending { it.epochDay ?: Long.MIN_VALUE }
