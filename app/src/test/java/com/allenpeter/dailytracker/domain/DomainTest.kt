@@ -910,6 +910,9 @@ class MoneyInsightsTest {
         val metro = MoneyInsights.topPlaces(october, limit = 5).first { it.name == "Metro Restaurant" }
         assertEquals(2, metro.count); assertEquals(2300, metro.cents)
         assertTrue(top.any { it.name == "Monishsuresh" })
+        // A converted payment with no shop name falls back to its category, not "INR 12930.00 @ 0.0387".
+        val fx = MoneyInsights.topPlaces(listOf(s(18, "Other", 50000, "INR 12930.00 @ 0.0387")))
+        assertEquals("Other", fx[0].name)
     }
 
     @Test fun compareWithLastMonth() {
@@ -937,5 +940,15 @@ class MoneyInsightsTest {
         assertEquals(java.time.YearMonth.of(2026, 11), plan.by)
         assertEquals(4, MoneyInsights.goalPlan(188500, listOf(50000), today)!!.months)
         assertNull(MoneyInsights.goalPlan(188500, listOf(-1000), today))
+    }
+}
+
+class ChartScaleTest {
+    @Test fun capsOneHugeDay() {
+        // 1 Oct loan 3,500 vs ordinary days: the scale follows the ordinary days.
+        assertEquals(62500, ChartScale.capped(listOf(350000, 50000, 4173, 3750, 1300)))
+        assertEquals(5000, ChartScale.capped(listOf(5000, 4000, 1000)))
+        assertEquals(1, ChartScale.capped(listOf(0, 0)))
+        assertEquals(800, ChartScale.capped(listOf(800)))
     }
 }

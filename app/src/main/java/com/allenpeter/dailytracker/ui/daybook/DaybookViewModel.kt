@@ -34,7 +34,12 @@ data class CategoryBar(
     val totalCents: Long,
     /** Share of all spending in the period (for the "34%" label). */
     val share: Float,
+    /** The top shops / people in this category ("Metro Restaurant · 2×"), up to 3. */
+    val places: List<MoneyInsights.Place> = emptyList(),
 )
+
+/** One day's spending this month, for the daily bars. [top] is the biggest category that day. */
+data class DayBar(val day: LocalDate, val cents: Long, val top: String?)
 
 data class TxDay(val day: LocalDate, val label: String, val netCents: Long, val items: List<TxEntity>)
 
@@ -56,16 +61,8 @@ data class DaybookUiState(
     val goals: List<com.allenpeter.dailytracker.domain.Goal> = emptyList(),
     /** In / out / transfers per currency, when more than the main currency is used. */
     val byCurrency: List<com.allenpeter.dailytracker.data.db.CurrencyTotals> = emptyList(),
-    /** Fixed payments vs everyday spending in the chosen period. */
-    val split: MoneyInsights.Split = MoneyInsights.Split(0, 0, emptyList()),
-    /** This month: everyday spending split out, safe-to-spend and where the month ends. */
-    val monthSplit: MoneyInsights.Split = MoneyInsights.Split(0, 0, emptyList()),
-    val safe: MoneyInsights.Safe? = null,
-    val places: List<MoneyInsights.Place> = emptyList(),
-    val comparison: MoneyInsights.Comparison? = null,
-    val pattern: MoneyInsights.Pattern? = null,
-    /** The usual monthly leftover, for goal forecasts (average of positive months). */
-    val monthlyLeftovers: List<Long> = emptyList(),
+    /** Every day of the current month (future days are 0), for the daily bars. */
+    val daily: List<DayBar> = emptyList(),
     val today: LocalDate = LocalDate.now(),
 )
 
@@ -112,52 +109,36 @@ class DaybookViewModel(
     private val byCurrency = combine(settingsRepository.settings.map { it.period }.distinctUntilChanged(), today) { p, d -> p to d }
         .flatMapLatest { (p, d) -> repository.byCurrency(p.range(d)) }
 
-    private val trendAndCats = combine(trend, monthByCategory, byCurrency) { t, c, fx -> Triple(t, c, fx) }
+    /** Spending per day this month, for the "Daily" chart. */
+    private val daily = today.flatMapLatest { d ->
+        repository.txBetween(d.withDayOfMonth(1).toEpochDay()..d.withDayOfMonth(d.lengthOfMonth()).toEpochDay()).map { list ->
+            val byDay = list.filter { it.type == TxType.EXPENSE.name && it.inMainTotals }.groupBy { it.epochDay }
+            (1..d.lengthOfMonth()).map { n ->
+                val day = d.withDayOfMonth(n)
+                val items = byDay[day.toEpochDay()].orEmpty()
+                DayBar(day, items.sumOf { it.amountCents }, items.groupBy { it.category }.maxByOrNull { e -> e.value.sumOf { it.amountCents } }?.key)
+            }
+        }
+    }
+
+    private val trendAndCats = combine(trend, monthByCategory, byCurrency, daily) { t, c, fx, dl -> Quad(t, c, fx, dl) }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     private fun spends(list: List<TxEntity>): List<MoneyInsights.Spend> =
         list.filter { it.type == TxType.EXPENSE.name && it.inMainTotals }
             .map { MoneyInsights.Spend(LocalDate.ofEpochDay(it.epochDay), it.category, it.amountCents, it.note) }
 
-    /** This month, the same days last month, and the last 8 weeks — for the insight cards. */
-    private val insightData = today.flatMapLatest { d ->
-        combine(
-            repository.txBetween(d.withDayOfMonth(1).toEpochDay()..d.toEpochDay()),
-            repository.txBetween(Insights.sameDaysLastMonth(d)),
-            repository.txBetween(d.minusDays(55).toEpochDay()..d.toEpochDay()),
-        ) { month, before, weeks ->
-            val monthMain = month.filter { it.inMainTotals }
-            val income = monthMain.filter { it.type == TxType.INCOME.name }.sumOf { it.amountCents }
-            val expense = monthMain.filter { it.type == TxType.EXPENSE.name }.sumOf { it.amountCents }
-            val todaySpent = monthMain.filter { it.type == TxType.EXPENSE.name && it.epochDay == d.toEpochDay() }.sumOf { it.amountCents }
-            val monthSpends = spends(month)
-            InsightData(
-                monthSplit = MoneyInsights.split(monthSpends),
-                safe = MoneyInsights.safeToSpend(income, expense, todaySpent, d),
-                comparison = MoneyInsights.compare(monthSpends, spends(before)),
-                pattern = MoneyInsights.pattern(spends(weeks), d.minusDays(55), d),
-            )
-        }
-    }
 
-    private data class InsightData(
-        val monthSplit: MoneyInsights.Split,
-        val safe: MoneyInsights.Safe?,
-        val comparison: MoneyInsights.Comparison?,
-        val pattern: MoneyInsights.Pattern?,
-    )
-
-    private val trendCatsInsights = combine(trendAndCats, insightData) { a, b -> a to b }
 
     val state: StateFlow<DaybookUiState> = combine(
         settingsRepository.settings,
         periodItems,
         month,
         today,
-        trendCatsInsights,
-    ) { settings, items, insight, day, (tc, extra) ->
-        val (months, cats, fx) = tc
+        trendAndCats,
+    ) { settings, items, insight, day, (months, cats, fx, dailyBars) ->
         val main = items.filter { it.inMainTotals }
-        val periodSpends = spends(items)
         DaybookUiState(
             loading = false,
             currencyCode = settings.currencyCode,
@@ -182,13 +163,7 @@ class DaybookViewModel(
             categoryBudgets = com.allenpeter.dailytracker.domain.CategoryBudgets.statuses(settings.categoryBudgets, cats),
             goals = settings.goals,
             byCurrency = fx.takeIf { list -> list.any { it.currency.isNotEmpty() || it.transferIn > 0 || it.transferOut > 0 } }.orEmpty(),
-            split = MoneyInsights.split(periodSpends),
-            monthSplit = extra.monthSplit,
-            safe = extra.safe,
-            places = MoneyInsights.topPlaces(periodSpends),
-            comparison = extra.comparison,
-            pattern = extra.pattern,
-            monthlyLeftovers = months.filter { it.incomeCents > 0 }.map { it.incomeCents - it.expenseCents },
+            daily = dailyBars,
             today = day,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaybookUiState())
@@ -198,9 +173,14 @@ class DaybookViewModel(
             .mapValues { (_, list) -> list.sumOf { it.amountCents } }
         if (byCat.isEmpty()) return emptyList()
         val total = byCat.values.sum().toFloat()
+        val spendsByCat = spends(items).groupBy { it.category }
         return byCat.entries
             .sortedByDescending { it.value }
-            .map { (name, cents) -> CategoryBar(Categories.find(TxType.EXPENSE, name), cents, cents / total) }
+            .map { (name, cents) ->
+                // Places named in the notes only — a category with no shop names shows none.
+                val places = MoneyInsights.topPlaces(spendsByCat[name].orEmpty(), limit = 3).filter { it.name != name }
+                CategoryBar(Categories.find(TxType.EXPENSE, name), cents, cents / total, places)
+            }
     }
 
     fun refreshDate() {

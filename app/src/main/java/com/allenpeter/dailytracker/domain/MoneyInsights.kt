@@ -75,8 +75,13 @@ object MoneyInsights {
             .sortedByDescending { it.cents }
             .take(limit)
 
+    /** The shop or person from the note — not an amount like "INR 12930.00 @ 0.0387" kept for converted payments. */
     private fun placeName(s: Spend): String =
-        s.note.substringBefore(" · ").trim().takeIf { it.isNotEmpty() && it.any(Char::isLetter) } ?: s.category
+        s.note.split(" · ").map { it.trim() }
+            .firstOrNull { it.isNotEmpty() && it.any(Char::isLetter) && !AMOUNT_NOTE.matches(it) }
+            ?: s.category
+
+    private val AMOUNT_NOTE = Regex("^[A-Za-z]{3}\\s?[\\d.,]+(\\s*@\\s*[\\d.,]+)?$")
 
     // ---- This month vs last month (same number of days) ----
 
@@ -150,5 +155,19 @@ object MoneyInsights {
         if (monthly <= 0) return null
         val months = ((leftCents + monthly - 1) / monthly).toInt().coerceAtLeast(1)
         return GoalPlan(monthly, months, YearMonth.from(today).plusMonths(months.toLong()))
+    }
+}
+
+/** Bar-chart scale that keeps ordinary days readable next to one huge day (a loan, rent). */
+object ChartScale {
+    /**
+     * The biggest value, unless it's more than 3× the next biggest — then the next biggest + 25%,
+     * and the huge bar is drawn full height with a label. Never below 1.
+     */
+    fun capped(values: List<Long>): Long {
+        val sorted = values.filter { it > 0 }.sortedDescending()
+        val max = sorted.firstOrNull() ?: return 1
+        val second = sorted.getOrNull(1) ?: return max
+        return if (max > second * 3) (second * 5 / 4).coerceAtLeast(1) else max
     }
 }
