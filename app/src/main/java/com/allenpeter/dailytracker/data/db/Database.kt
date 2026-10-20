@@ -158,6 +158,10 @@ interface TxDao {
     @Query("SELECT * FROM transactions WHERE epochDay BETWEEN :fromDay AND :toDay ORDER BY epochDay DESC, createdAt DESC")
     fun observeBetween(fromDay: Long, toDay: Long): Flow<List<TxEntity>>
 
+    /** The same list once, newest first (assistant: "last expense on Saturday"). */
+    @Query("SELECT * FROM transactions WHERE epochDay BETWEEN :fromDay AND :toDay ORDER BY epochDay DESC, createdAt DESC")
+    suspend fun between(fromDay: Long, toDay: Long): List<TxEntity>
+
     /** Total expenses in a day range (used for budget, insights and Home). */
     @Query("SELECT COALESCE(SUM(amountCents), 0) FROM transactions WHERE type = 'EXPENSE' AND currency IS NULL AND category NOT IN ('Transfer', 'Card bill') AND epochDay BETWEEN :fromDay AND :toDay")
     fun observeSpent(fromDay: Long, toDay: Long): Flow<Long>

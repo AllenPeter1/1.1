@@ -87,6 +87,22 @@ sealed interface Question {
     data class TopCategories(val period: AskPeriod) : Question
     /** "compare with last month", "this week vs last week" */
     data class Compare(val period: AskPeriod) : Question
+    /**
+     * Single entries rather than a total: "what is the last expense on Saturday", "my biggest expense
+     * this month", "what did I spend on 17 Oct", "list yesterday's expenses". [from]..[to] inclusive;
+     * [label] reads in a sentence ("on Sat 17 Oct", "this month", "" for any time).
+     */
+    data class Entries(
+        val from: LocalDate,
+        val to: LocalDate,
+        val label: String,
+        val pick: Pick,
+        val income: Boolean = false,
+        val category: String? = null,
+    ) : Question
+
+    enum class Pick { LAST, FIRST, BIGGEST, ALL }
+
     /** A question we couldn't match: answered with what the assistant can do, never added as a task. */
     data object Help : Question
 }
@@ -223,6 +239,8 @@ object SmartInput {
 
         // Date.
         var dayOfMonth: Int? = null
+        // A bare weekday ("on Saturday", not "next Saturday"): upcoming for a task, the last one for money.
+        var plainWeekday: DayOfWeek? = null
         if (day == null) {
             when {
                 w.cutFirst(Regex("\\b(the\\s+)?day after tomorrow\\b")) -> day = today.plusDays(2)
@@ -256,6 +274,7 @@ object SmartInput {
                         day = if (m.value.trim().startsWith("next") || m.value.trim().startsWith("coming")) {
                             today.with(TemporalAdjusters.next(dow))
                         } else {
+                            if (!m.value.trim().startsWith("this")) plainWeekday = dow
                             today.with(TemporalAdjusters.nextOrSame(dow))
                         }
                     }
@@ -276,6 +295,10 @@ object SmartInput {
         val startsWithTaskVerb = TASK_VERB.containsMatchIn(low.trimStart())
         val restWords = low.split(' ').filter { it.isNotBlank() && it.any(Char::isLetter) }
 
+        // "paid 30 for lunch on Saturday" (on a Tuesday) = last Saturday.
+        val pastWeekday = plainWeekday != null && amount != null && time == null &&
+            (expenseVerb || incomeVerb || CategoryGuess.knows(TxType.EXPENSE, low) || CategoryGuess.knows(TxType.INCOME, low))
+        if (pastWeekday) day = today.with(TemporalAdjusters.previousOrSame(plainWeekday!!))
         val futureDate = (day?.isAfter(today) == true) || (dayOfMonth != null && dayOfMonth!! > today.dayOfMonth && !expenseVerb && !incomeVerb)
         val isMoney = amount != null && !futureDate && time == null && list == null &&
             !(startsWithTaskVerb && !expenseVerb && !incomeVerb && !amount.marked) &&
@@ -381,6 +404,7 @@ object SmartInput {
         if (Regex("^(when|what time|is there|are there|any|anything|am i|do i have|have i got)\\b").containsMatchIn(q)) {
             agenda(q, today, strict = true)?.let { return it }
         }
+        entries(q, today, asks)?.let { return it }
         if (!asks) return null
         val p = periodIn(q)
         return when {
@@ -399,6 +423,80 @@ object SmartInput {
             Regex("^(give me|show me|tell me|how|what|what's|whats|which|where|can you|could you)\\b").containsMatchIn(q) && !taskLike -> Question.Help
             else -> null
         }
+    }
+
+    // ---- Single entries: "last expense on Saturday", "biggest expense this month" ----
+
+    private val MONEY_WORD = Regex("\\b(spend|spent|spending|expenses?|paid|pay|payments?|purchases?|bought|buy|cost|transactions?|entry|entries|income|earned|received|got)\\b")
+    private const val THING = "(expenses?|spends?|spending|payments?|purchases?|transactions?|entry|entries|income|credit|money in)"
+    /** Up to two words between "last" and "expense" ("last food expense") — not "last month expenses". */
+    private const val GAP = "(?:(?!(?:week|month|year|weekend|time|night)\\b)[a-z&]+\\s+){0,2}"
+    private val PICK_LAST = Regex("\\b(last|latest|recent|most recent|newest|final)\\s+(one|$GAP$THING)\\b|\\b(last|latest) (thing|one) i (spent|paid|bought)\\b")
+    private val PICK_FIRST = Regex("\\b(first|earliest)\\s+$GAP$THING\\b")
+    private val PICK_BIG = Regex("\\b(biggest|largest|highest|most expensive|costliest|top|max(imum)?|big)\\s+$GAP$THING\\b")
+    private val PICK_ALL = Regex("\\b(list|show|what were|which|all|each|every|items?|details?|entries|transactions)\\b|\\bwhat (did|have) i (spend|spent|pay|paid|buy|bought)\\b|\\bwhere did i spend\\b")
+
+    /** A past day named in [q]: "saturday", "last friday", "17 oct", "oct 17", "on the 5th", "day before yesterday". */
+    fun pastDayIn(q: String, today: LocalDate): LocalDate? {
+        if (Regex("\\bday before yesterday\\b").containsMatchIn(q)) return today.minusDays(2)
+        Regex("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?($MONTH_ALT)[a-z]*\\b").find(q)?.let { m ->
+            return monthDay(today, m.groupValues[2], m.groupValues[1].toInt())?.let { if (it.isAfter(today)) it.minusYears(1) else it }
+        }
+        Regex("\\b($MONTH_ALT)[a-z]*\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b").find(q)?.let { m ->
+            return monthDay(today, m.groupValues[1], m.groupValues[2].toInt())?.let { if (it.isAfter(today)) it.minusYears(1) else it }
+        }
+        Regex("\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b|\\bon\\s+(\\d{1,2})(?:st|nd|rd|th)\\b").find(q)?.let { m ->
+            return pastDayOfMonth(today, (m.groupValues[1].ifEmpty { m.groupValues[2] }).toInt())
+        }
+        Regex("\\b(last |previous |past |this )?($WEEKDAY_ALT)('?s)?\\b").find(q)?.let { m ->
+            val dow = weekday(m.groupValues[2]) ?: return null
+            // "Saturday" = the most recent one (today if it's Saturday); "last Saturday" on a Saturday = a week ago.
+            return if (m.groupValues[1].trim() in setOf("last", "previous", "past")) today.with(TemporalAdjusters.previous(dow))
+            else today.with(TemporalAdjusters.previousOrSame(dow))
+        }
+        return null
+    }
+
+    private fun entries(q: String, today: LocalDate, asks: Boolean): Question? {
+        if (!MONEY_WORD.containsMatchIn(q) || TASK_VERB.containsMatchIn(q) && !asks) return null
+        if (FUTURE_HINT.containsMatchIn(q) && !Regex("\\b(last|previous|past)\\b").containsMatchIn(q) &&
+            Regex("\\b(tomorrow|tonight|next)\\b").containsMatchIn(q)
+        ) return null
+        val pick = when {
+            PICK_BIG.containsMatchIn(q) -> Question.Pick.BIGGEST
+            PICK_FIRST.containsMatchIn(q) -> Question.Pick.FIRST
+            PICK_LAST.containsMatchIn(q) -> Question.Pick.LAST
+            else -> null
+        }
+        if (pick == null && !asks) return null
+        val day = pastDayIn(q, today)
+        if (pick == null && day == null) return null
+        val income = Regex("\\b(income|earned|received|credit|credited|money in|got paid)\\b").containsMatchIn(q)
+        val cat = Regex("\\b(?:on|for)\\s+([a-z &]+?)(?:\\s+(this|last|today|yesterday|in|on|so far)\\b|$)").findAll(q)
+            .map { it.groupValues[1].trim() }
+            .filter { pastDayIn(it, today) == null }
+            .firstNotNullOfOrNull { CategoryGuess.guess(if (income) TxType.INCOME else TxType.EXPENSE, it).takeIf { g -> g != "Other" } }
+        if (day != null) {
+            return Question.Entries(day, day, dayLabel(day, today), pick ?: Question.Pick.ALL, income, cat)
+        }
+        val p = periodIn(q)
+        if (p != null) {
+            val r = p.range(today)
+            return Question.Entries(LocalDate.ofEpochDay(r.first), LocalDate.ofEpochDay(r.last), p.label, pick ?: Question.Pick.ALL, income, cat)
+        }
+        // "last expense" with no day: any time; "biggest expense": this month.
+        return if (pick == Question.Pick.BIGGEST) {
+            Question.Entries(today.withDayOfMonth(1), today, AskPeriod.MONTH.label, pick, income, cat)
+        } else {
+            Question.Entries(today.minusYears(1), today, "", pick!!, income, cat)
+        }
+    }
+
+    /** "today", "yesterday", "on Sat 17 Oct". */
+    fun dayLabel(day: LocalDate, today: LocalDate): String = when (day) {
+        today -> "today"
+        today.minusDays(1) -> "yesterday"
+        else -> "on " + day.format(java.time.format.DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "EEE d MMM yyyy", java.util.Locale.ENGLISH))
     }
 
     private val AGENDA = Regex(
@@ -492,6 +590,11 @@ object SmartInput {
                 return if (!wantsTasks && !AGENDA.containsMatchIn(q)) a.copy(meetings = ctx.meetings, events = ctx.events) else a
             }
         }
+        // After "last expense on Saturday": "and Sunday?", "what about 15 Oct?", "and yesterday?"
+        if (ctx is Question.Entries && !wantsReport && !wantsTop && !wantsCompare && !wantsTasks) {
+            val d = pastDayIn(q, today) ?: if (Regex("\\byesterday\\b").containsMatchIn(q)) today.minusDays(1) else if (Regex("\\btoday\\b").containsMatchIn(q)) today else null
+            if (d != null) return ctx.copy(from = d, to = d, label = dayLabel(d, today), income = wantsIncome || ctx.income)
+        }
         if (p == null && cat == null && !tomorrow && !wantsTasks && !wantsIncome && !wantsTop && !wantsCompare && !wantsReport) return null
         val ctxPeriod = when (ctx) {
             is Question.Spent -> ctx.period
@@ -518,6 +621,7 @@ object SmartInput {
                 is Question.TopCategories -> Question.TopCategories(period)
                 is Question.Compare -> Question.Compare(period)
                 is Question.Tasks -> null
+                is Question.Entries -> Question.Spent(period, ctx.category)
                 Question.Balance, Question.BudgetLeft, Question.Help -> Question.Spent(period, null)
             }
         }

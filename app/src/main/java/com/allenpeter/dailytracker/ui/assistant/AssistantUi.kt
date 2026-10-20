@@ -241,6 +241,7 @@ private fun suggestionsFor(q: Question?): List<String> = when (q) {
     is Question.Compare -> listOf("Where did my money go?", "Weekly report")
     is Question.Earned -> listOf("What about last month?", "Monthly report")
     is Question.Tasks -> listOf("And tomorrow?", "Weekly report")
+    is Question.Entries -> listOf("And yesterday?", "Biggest expense this month", "Where did my money go?")
     Question.Balance, Question.BudgetLeft -> listOf("How much did I spend this month?", "Monthly report")
     Question.Help -> EXAMPLES
     null -> EXAMPLES

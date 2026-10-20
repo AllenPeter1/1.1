@@ -1,5 +1,6 @@
 package com.allenpeter.dailytracker.data
 
+import com.allenpeter.dailytracker.data.db.inMainTotals
 import com.allenpeter.dailytracker.data.db.TaskEntity
 import com.allenpeter.dailytracker.data.db.TxEntity
 import com.allenpeter.dailytracker.domain.BankSms
@@ -389,6 +390,7 @@ class Assistant(
         Question.Help -> "I can add tasks and money, and answer things like: weekly report, how much did I spend this week, " +
             "where did my money go, compare with last month, what's my balance, or what are my tasks tomorrow."
         is Question.Tasks -> agenda(q, today)
+        is Question.Entries -> entries(q, today, money)
     }
 
     /**
@@ -529,6 +531,35 @@ class Assistant(
             pct <= -1 -> "${-pct}% less than"
             pct >= 1 -> "$pct% more than"
             else -> "about the same as"
+        }
+    }
+
+    private suspend fun entries(q: Question.Entries, today: LocalDate, money: (Long) -> String): String {
+        val type = if (q.income) TxType.INCOME else TxType.EXPENSE
+        val list = repository.txsBetween(q.from.toEpochDay()..q.to.toEpochDay())
+            .filter { it.type == type.name && it.inMainTotals && (q.category == null || it.category == q.category) }
+        val what = (if (q.income) "income" else "expense") + (q.category?.let { " on ${short(type, it)}" } ?: "")
+        val label = if (q.label.isBlank()) "" else " ${q.label}"
+        val onCat = q.category?.let { " on ${short(type, it)}" } ?: ""
+        if (list.isEmpty()) return if (q.income) "No income$onCat$label." else "You haven't spent anything$onCat$label."
+        fun line(t: com.allenpeter.dailytracker.data.db.TxEntity, withDay: Boolean): String {
+            val place = t.note.split(" · ").map { it.trim() }.firstOrNull { it.isNotEmpty() && it.any(Char::isLetter) && !it.matches(Regex("^[A-Za-z]{3}\\s?[\\d.,]+.*$")) }
+            val name = short(type, t.category) + (place?.takeIf { !it.equals(t.category, true) }?.let { " · $it" } ?: "")
+            val day = if (withDay) " (" + Dates.shortBadge(LocalDate.ofEpochDay(t.epochDay), today) + ")" else ""
+            return "${money(t.amountCents)} — $name$day"
+        }
+        val oneDay = q.from == q.to
+        return when (q.pick) {
+            Question.Pick.LAST -> "Your last $what$label: " + line(list.first(), !oneDay) + "."
+            Question.Pick.FIRST -> "Your first $what$label: " + line(list.last(), !oneDay) + "."
+            Question.Pick.BIGGEST -> "Your biggest $what$label: " + line(list.maxBy { it.amountCents }, !oneDay) + "."
+            Question.Pick.ALL -> {
+                val total = list.sumOf { it.amountCents }
+                val head = if (q.income) "You received ${money(total)}$label" else "You spent ${money(total)}$label"
+                val shown = list.take(6).joinToString("\n") { "• " + line(it, !oneDay) }
+                val more = if (list.size > 6) "\n+ ${list.size - 6} more" else ""
+                if (list.size == 1) "$head — " + line(list.first(), !oneDay).substringAfter(" — ") + "." else "$head:\n$shown$more"
+            }
         }
     }
 

@@ -951,4 +951,35 @@ class ChartScaleTest {
         assertEquals(1, ChartScale.capped(listOf(0, 0)))
         assertEquals(800, ChartScale.capped(listOf(800)))
     }
+
+    // ---- "last expense on Saturday" and other single-entry questions ----
+
+    @Test fun entryQuestions() {
+        val tue = java.time.LocalDate.of(2026, 10, 20)
+        val sat = java.time.LocalDate.of(2026, 10, 17)
+        fun q(s: String, ctx: Question? = null) = (SmartInput.parse(s, tue, java.time.LocalTime.NOON, ctx).let { it as? SmartResult.Ask ?: error("$s -> $it") }).question
+        assertEquals(Question.Entries(sat, sat, "on Sat 17 Oct", Question.Pick.LAST), q("what is the last expense on Saturday"))
+        assertEquals(Question.Entries(sat, sat, "on Sat 17 Oct", Question.Pick.ALL), q("how much did I spend on Saturday?"))
+        assertEquals(Question.Entries(sat, sat, "on Sat 17 Oct", Question.Pick.ALL), q("what did I spend on 17 Oct"))
+        assertEquals(Question.Entries(sat, sat, "on Sat 17 Oct", Question.Pick.ALL), q("expenses on oct 17th?"))
+        val big = q("biggest expense this month") as Question.Entries
+        assertEquals(Question.Pick.BIGGEST, big.pick); assertEquals(tue.withDayOfMonth(1), big.from)
+        assertEquals(Question.Pick.LAST, (q("last expense") as Question.Entries).pick)
+        assertEquals(Question.Pick.LAST, (q("what was my last payment?") as Question.Entries).pick)
+        val prevTue = q("what did I spend last tuesday") as Question.Entries
+        assertEquals(tue.minusWeeks(1), prevTue.from); assertEquals(Question.Pick.ALL, prevTue.pick)
+        assertEquals(Question.Entries(tue.minusDays(2), tue.minusDays(2), "on Sun 18 Oct", Question.Pick.ALL), q("expenses day before yesterday?"))
+        val food = q("last food expense on saturday") as Question.Entries
+        assertEquals(Question.Pick.LAST, food.pick)
+        val fri = java.time.LocalDate.of(2026, 10, 16)
+        assertEquals(Question.Entries(fri, fri, "on Fri 16 Oct", Question.Pick.LAST), q("and friday?", Question.Entries(sat, sat, "on Sat 17 Oct", Question.Pick.LAST)))
+        // Totals and tasks keep working as before.
+        assertEquals(Question.Spent(AskPeriod.YESTERDAY, null), q("how much did I spend yesterday"))
+        assertEquals(Question.Spent(AskPeriod.LAST_MONTH, null), q("how much did I spend last month"))
+        assertTrue(q("what are my tasks on saturday") is Question.Tasks)
+        SmartInput.parse("paid 30 for lunch on saturday", tue, java.time.LocalTime.NOON).let { assertEquals(sat, (it as SmartResult.AddMoney).day) }
+        assertEquals(sat, (SmartInput.parse("lunch 30 on saturday", tue, java.time.LocalTime.NOON) as SmartResult.AddMoney).day)
+        assertTrue(SmartInput.parse("call bank on saturday", tue, java.time.LocalTime.NOON) is SmartResult.AddTask)
+        assertEquals(sat.plusWeeks(1), (SmartInput.parse("pay rent 3000 on saturday at 10am", tue, java.time.LocalTime.NOON) as SmartResult.AddTask).day)
+    }
 }

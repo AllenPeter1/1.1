@@ -107,9 +107,11 @@ private fun CategoryPie(bars: List<CategoryBar>, periodLabel: String, currency: 
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 36.dp)) {
                 Text(pick?.name ?: "Spent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                // Exact, like Money out — never rounded. Long amounts get a slightly smaller size to fit.
+                val centre = Money.format(pick?.cents ?: total, currency)
                 Text(
-                    Money.format(pick?.cents ?: total, currency, showDecimals = false),
-                    style = MaterialTheme.typography.titleLarge,
+                    centre,
+                    style = if (centre.length > 11) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                     maxLines = 1,
                 )
                 Text(
@@ -319,7 +321,7 @@ private fun DailyBars(days: List<DayBar>, today: LocalDate, currency: String) {
     if (capped != null) {
         Text(
             "${capped.day.dayOfMonth} ${capped.day.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())} · " +
-                (capped.top?.let { "$it " } ?: "") + Money.format(capped.cents, currency, showDecimals = false) + " ↑",
+                (capped.top?.let { "$it " } ?: "") + Money.format(capped.cents, currency) + " ↑",
             style = MaterialTheme.typography.labelSmall,
             color = Tracker.colors.expense,
             modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(c.expenseSoft).padding(horizontal = 6.dp, vertical = 2.dp),

@@ -510,6 +510,7 @@ class TrackerRepository(
     }
 
     suspend fun spentOnce(range: LongRange): Long = txs.spent(range.first, range.last)
+    suspend fun txsBetween(range: LongRange): List<TxEntity> = txs.between(range.first, range.last)
     suspend fun spentIn(category: String, range: LongRange): Long = txs.spentIn(category, range.first, range.last)
     suspend fun earnedOnce(range: LongRange): Long = txs.earned(range.first, range.last)
     suspend fun earnedIn(category: String, range: LongRange): Long = txs.earnedIn(category, range.first, range.last)
