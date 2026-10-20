@@ -227,8 +227,10 @@ fun DaybookScreen(
         }
         item(key = "balance") { Box(Modifier.tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.BALANCE)) { BalanceCard(state) } }
         // Monthly in/out bars and daily spending bars, in one card (replaces the donut and the line chart).
-        if (state.trend.any { it.expenseCents > 0 || it.incomeCents > 0 } || state.daily.any { it.cents > 0 }) {
-            item(key = "chart") { SpendingChartCard(state.trend, state.daily, state.today, state.currencyCode) }
+        if (state.bars.isNotEmpty() || state.daily.any { it.cents > 0 }) {
+            item(key = "chart") {
+                SpendingChartCard(state.trend, state.daily, state.today, state.currencyCode, categories = state.bars, periodLabel = state.period.label)
+            }
         }
         item(key = "goals") {
             GoalsCard(
@@ -265,46 +267,6 @@ fun DaybookScreen(
                 )
             }
         }
-
-        if (state.bars.isNotEmpty()) {
-            item(key = "catTitle") {
-                SectionHeader(
-                    "Where your money went",
-                    actionLabel = if (state.bars.size > 5) (if (showAllCategories) "Show less" else "Show all") else null,
-                    onAction = { showAllCategories = !showAllCategories },
-                )
-            }
-            item(key = "cats") {
-                AppCard {
-                    val shown = if (showAllCategories) state.bars else state.bars.take(5)
-                    shown.forEachIndexed { i, bar ->
-                        if (i > 0) Spacer(Modifier.height(14.dp))
-                        CategoryBarRow(bar, state.currencyCode)
-                        // Where in this category: "Metro Restaurant · 2× · AED23.00".
-                        bar.places.forEach { p ->
-                            Spacer(Modifier.height(6.dp))
-                            Row(Modifier.padding(start = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    p.name + if (p.count > 1) "  ·  ${p.count}×" else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    Money.format(p.cents, state.currencyCode),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
 
         state.days.forEach { day ->
             item(key = "d${day.day}") {

@@ -54,19 +54,139 @@ import java.util.Locale
  * Replaces the in-vs-out donut and the line chart.
  */
 @Composable
-fun SpendingChartCard(months: List<MonthTotal>, daily: List<DayBar>, today: LocalDate, currency: String) {
+fun SpendingChartCard(
+    months: List<MonthTotal>,
+    daily: List<DayBar>,
+    today: LocalDate,
+    currency: String,
+    categories: List<CategoryBar> = emptyList(),
+    periodLabel: String = "",
+) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     AppCard {
-        Text("Spending chart", style = MaterialTheme.typography.titleSmall)
+        Text("Where your money went", style = MaterialTheme.typography.titleSmall)
         Spacer(Modifier.height(10.dp))
-        SegmentedTabs(options = listOf("Monthly", "Daily"), selectedIndex = tab, onSelect = { tab = it })
-        Spacer(Modifier.height(14.dp))
-        if (tab == 0) MonthlyBars(months, currency) else DailyBars(daily, today, currency)
+        // Spending by category (the big circle) and day by day. The money in/out view lives in the
+        // Balance card above, so it isn't repeated here.
+        SegmentedTabs(options = listOf("Categories", "Daily"), selectedIndex = tab, onSelect = { tab = it })
+        Spacer(Modifier.height(16.dp))
+        when (tab) {
+            0 -> CategoryPie(categories, periodLabel, currency)
+            else -> DailyBars(daily, today, currency)
+        }
     }
 }
 
+/**
+ * Spending by category as a circle: one coloured slice per category (the top 5, the rest as
+ * "Everything else"), total spent in the middle, and a list with amount and share under it.
+ */
+@Composable
+private fun CategoryPie(bars: List<CategoryBar>, periodLabel: String, currency: String) {
+    if (bars.isEmpty()) {
+        Text("Nothing spent yet in this period.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    val total = bars.sumOf { it.totalCents }.coerceAtLeast(1)
+    var showAll by rememberSaveable { mutableStateOf(false) }
+    val shown = if (bars.size > 6 && !showAll) bars.take(5) else bars
+    val rest = if (bars.size > 6 && !showAll) bars.drop(5).sumOf { it.totalCents } else 0L
+    val restColor = Tracker.colors.faint
+    data class Part(val name: String, val cents: Long, val color: Color, val bar: CategoryBar?)
+    val parts = shown.map { Part(it.category.name, it.totalCents, com.allenpeter.dailytracker.ui.components.categoryColor(it.category), it) } +
+        (if (rest > 0) listOf(Part("Everything else", rest, restColor, null)) else emptyList())
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    val pick = parts.firstOrNull { it.name == picked }
+
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        DonutChart(
+            // The tapped category stays bright; the others fade a little.
+            slices = parts.map { Slice(it.cents.toFloat(), if (pick == null || pick == it) it.color else it.color.copy(alpha = 0.3f)) },
+            size = 220.dp,
+            thickness = 30.dp,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 36.dp)) {
+                Text(pick?.name ?: "Spent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Text(
+                    Money.format(pick?.cents ?: total, currency, showDecimals = false),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                )
+                Text(
+                    if (pick != null) "${pct(pick.cents, total)}% of spending" else periodLabel.lowercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Tracker.colors.faint,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(16.dp))
+    parts.forEachIndexed { i, p ->
+        if (i > 0) Spacer(Modifier.height(4.dp))
+        val on = picked == p.name
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (on) p.color.copy(alpha = 0.12f) else Color.Transparent)
+                .clickable(onClickLabel = "Show ${p.name}") { picked = if (on) null else p.name }
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (p.bar != null) {
+                    com.allenpeter.dailytracker.ui.components.CategoryAvatar(p.bar.category, size = 32.dp)
+                } else {
+                    Box(Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).background(p.color.copy(alpha = 0.18f)))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(p.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
+                Text(Money.format(p.cents, currency), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${pct(p.cents, total)}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(44.dp),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            // Share bar in the category's colour, like the old "Where your money went" list.
+            Box(Modifier.padding(start = 42.dp)) {
+                com.allenpeter.dailytracker.ui.components.ProgressBar(p.cents.toFloat() / total, p.color, height = 6.dp)
+            }
+            // Where in this category: shops and people from the notes.
+            p.bar?.places?.forEach { place ->
+                Spacer(Modifier.height(6.dp))
+                Row(Modifier.padding(start = 42.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        place.name + if (place.count > 1) "  ·  ${place.count}×" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(Money.format(place.cents, currency), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+    if (bars.size > 6) {
+        androidx.compose.material3.TextButton(onClick = { showAll = !showAll }) {
+            Text(if (showAll) "Show fewer categories" else "Show all ${bars.size} categories")
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Text("Tap a category to highlight it in the circle.", style = MaterialTheme.typography.labelSmall, color = Tracker.colors.faint)
+}
+
+private fun pct(part: Long, total: Long): Int = Math.round(part * 100.0 / total.coerceAtLeast(1)).toInt()
+
 private val ChartHeight: Dp = 128.dp
 
+@Suppress("unused")
 @Composable
 private fun MonthlyBars(all: List<MonthTotal>, currency: String) {
     val c = Tracker.colors
@@ -102,28 +222,30 @@ private fun MonthlyBars(all: List<MonthTotal>, currency: String) {
     }
 
     val total = (sel.incomeCents + sel.expenseCents).coerceAtLeast(1)
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         DonutChart(
             slices = listOf(Slice(sel.incomeCents.toFloat(), c.income), Slice(sel.expenseCents.toFloat(), out)),
-            size = 150.dp,
-            thickness = 20.dp,
+            size = 220.dp,
+            thickness = 30.dp,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (saved >= 0) "Saved" else "Overspent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (saved >= 0) "Saved" else "Overspent", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
                     Money.format(kotlin.math.abs(saved), currency, showDecimals = false),
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = if (saved >= 0) c.income else c.expense,
                     maxLines = 1,
                 )
-                Text(name, style = MaterialTheme.typography.labelSmall, color = c.faint)
+                Text(name, style = MaterialTheme.typography.labelMedium, color = c.faint)
             }
         }
-        Spacer(Modifier.width(16.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Legend(c.income, "Money in", Money.format(sel.incomeCents, currency), sel.incomeCents * 100 / total)
-            Legend(out, "Money out", Money.format(sel.expenseCents, currency), sel.expenseCents * 100 / total)
-        }
+    }
+    Spacer(Modifier.height(16.dp))
+    // Shares that always add up to 100%.
+    val inPct = pct(sel.incomeCents, total).toLong()
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.weight(1f)) { Legend(c.income, "Money in", Money.format(sel.incomeCents, currency), inPct) }
+        Box(Modifier.weight(1f)) { Legend(out, "Money out", Money.format(sel.expenseCents, currency), if (sel.incomeCents + sel.expenseCents == 0L) 0 else 100 - inPct) }
     }
     // One plain sentence comparing with the month before.
     val prev = months.getOrNull(selected - 1)
@@ -153,10 +275,9 @@ private fun Legend(color: Color, label: String, amount: String, percent: Long) {
         Box(Modifier.padding(top = 4.dp).size(10.dp).clip(RoundedCornerShape(5.dp)).background(color))
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
-            Text(amount, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text("$label · $percent%", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(amount, style = MaterialTheme.typography.titleSmall, maxLines = 1)
         }
-        Text("$percent%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
