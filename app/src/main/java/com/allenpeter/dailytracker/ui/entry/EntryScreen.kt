@@ -81,6 +81,7 @@ import com.allenpeter.dailytracker.ui.components.NumberPad
 import com.allenpeter.dailytracker.ui.components.PickerField
 import com.allenpeter.dailytracker.ui.components.PrimaryButton
 import com.allenpeter.dailytracker.ui.components.categoryColor
+import com.allenpeter.dailytracker.ui.components.categoryInk
 import com.allenpeter.dailytracker.ui.components.categoryIcon
 import com.allenpeter.dailytracker.ui.theme.NumberStyles
 import com.allenpeter.dailytracker.ui.theme.Tracker
@@ -233,8 +234,14 @@ fun EntryScreen(onDone: () -> Unit) {
                 }
             }
             // Paid in another currency (from a bank alert): one tap converts it with a rate the user can set.
-            val foreign = remember(state.note, state.currencyCode) {
-                com.allenpeter.dailytracker.domain.FxRates.foreignInNote(state.note, state.currencyCode)
+            // Read from the note only while it isn't being typed in — otherwise this box would appear and
+            // disappear on every keystroke ("INR 12930.00 @ …" breaking and re-forming) and the screen jumps.
+            var settledNote by remember { mutableStateOf(state.note) }
+            LaunchedEffect(state.note, noteFocused, state.loading) {
+                if (!noteFocused) settledNote = state.note
+            }
+            val foreign = remember(settledNote, state.currencyCode) {
+                com.allenpeter.dailytracker.domain.FxRates.foreignInNote(settledNote, state.currencyCode)
             }
             if (foreign != null && typedIn == null && !state.loading) {
                 com.allenpeter.dailytracker.ui.components.ForeignAmountCard(
@@ -470,6 +477,7 @@ private fun CategoryChips(type: TxType, selected: String, onPick: (String) -> Un
         items(list, key = { it.name }) { c ->
             val isSel = c.name == selected
             val color = categoryColor(c)
+            val ink = categoryInk(c)
             val shape = RoundedCornerShape(20.dp)
             Row(
                 Modifier
@@ -481,9 +489,9 @@ private fun CategoryChips(type: TxType, selected: String, onPick: (String) -> Un
                     .padding(start = 10.dp, end = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(categoryIcon(c.iconKey), contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+                Icon(categoryIcon(c.iconKey), contentDescription = null, tint = ink, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(c.short, style = MaterialTheme.typography.labelLarge, color = if (isSel) color else MaterialTheme.colorScheme.onSurface)
+                Text(c.short, style = MaterialTheme.typography.labelLarge, color = if (isSel) ink else MaterialTheme.colorScheme.onSurface)
             }
         }
     }

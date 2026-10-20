@@ -20,34 +20,34 @@ data class Category(val name: String, val colorArgb: Long, val iconKey: String, 
 
 object Categories {
     val expense: List<Category> = listOf(
-        Category("Food & Dining", 0xFFB54708, "restaurant", "Food"),
-        Category("Groceries", 0xFF2E7D32, "grocery"),
-        Category("Transport", 0xFF026AA2, "transport"),
-        Category("Rent & Housing", 0xFF7A2E0E, "home", "Rent"),
-        Category("Utilities", 0xFF5925DC, "bolt", "Bills"),
-        Category("Shopping", 0xFFC11574, "shopping"),
-        Category("Health", 0xFFC8251A, "health"),
-        Category("Entertainment", 0xFF0E7090, "movie", "Fun"),
-        Category("Subscriptions", 0xFF3E4784, "subscription", "Subs"),
-        Category("Education", 0xFF175CD3, "school"),
-        Category("Travel", 0xFF067647, "travel"),
+        Category("Food & Dining", 0xFFF97316, "restaurant", "Food"),
+        Category("Groceries", 0xFF22A35A, "grocery"),
+        Category("Transport", 0xFF0EA5E9, "transport"),
+        Category("Rent & Housing", 0xFF8B5CF6, "home", "Rent"),
+        Category("Utilities", 0xFFEAB308, "bolt", "Bills"),
+        Category("Shopping", 0xFFEC4899, "shopping"),
+        Category("Health", 0xFFEF4444, "health"),
+        Category("Entertainment", 0xFF6366F1, "movie", "Fun"),
+        Category("Subscriptions", 0xFF14B8A6, "subscription", "Subs"),
+        Category("Education", 0xFF84CC16, "school"),
+        Category("Travel", 0xFF06B6D4, "travel"),
         /** EMI / loan repayment. */
-        Category("Loan", 0xFF8A5300, "bank"),
+        Category("Loan", 0xFF2563EB, "bank"),
         /** Paying the credit card bill — shown, but not counted: the card purchases already are. */
-        Category(CARD_BILL, 0xFF475467, "card", "Card bill"),
-        Category("Other", 0xFF5D6679, "other"),
+        Category(CARD_BILL, 0xFF64748B, "card", "Card bill"),
+        Category("Other", 0xFF94A3B8, "other"),
     )
 
     val income: List<Category> = listOf(
-        Category("Salary", 0xFF0B7F57, "salary"),
-        Category("Freelance", 0xFF026AA2, "freelance"),
-        Category("Business", 0xFF5925DC, "business"),
-        Category("Investment", 0xFFB54708, "investment"),
-        Category("Gift", 0xFFC11574, "gift"),
-        Category("Refund", 0xFF0E7090, "refund"),
+        Category("Salary", 0xFF16A34A, "salary"),
+        Category("Freelance", 0xFF0EA5E9, "freelance"),
+        Category("Business", 0xFF8B5CF6, "business"),
+        Category("Investment", 0xFFF59E0B, "investment"),
+        Category("Gift", 0xFFEC4899, "gift"),
+        Category("Refund", 0xFF14B8A6, "refund"),
         /** A loan received (money borrowed). */
-        Category("Loan", 0xFF8A5300, "bank"),
-        Category("Other", 0xFF5D6679, "other"),
+        Category("Loan", 0xFF2563EB, "bank"),
+        Category("Other", 0xFF94A3B8, "other"),
     )
 
     private const val FALLBACK_COLOR = 0xFF5D6679

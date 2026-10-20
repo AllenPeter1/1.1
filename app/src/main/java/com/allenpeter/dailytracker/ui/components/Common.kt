@@ -64,6 +64,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -107,11 +108,83 @@ fun categoryIcon(key: String): ImageVector = when (key) {
     else -> Icons.Rounded.Category
 }
 
-/** Category colour, lightened in dark mode so it stays readable on dark cards. */
+/**
+ * Category colour in the tones of the app's theme colour: each category is its own shade of the
+ * theme hue — lighter, darker, a little warmer or cooler — so the Blue theme gives blues and
+ * purples, Orange gives oranges, reds and golds, and so on, while categories stay apart.
+ * "Other" and "Card bill" stay neutral grey. Lightened in dark mode so it reads on dark cards.
+ */
 @Composable
 fun categoryColor(category: Category): Color {
-    val base = category.colorArgb.toColor()
-    return if (Tracker.colors.isDark) lerpToWhite(base, 0.45f) else base
+    val primary = androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val themed = themedTone(category, primary)
+    return if (Tracker.colors.isDark) lerpToWhite(themed, 0.35f) else themed
+}
+
+/**
+ * The deeper "ink" of a category's colour, for icons and text so they stay readable:
+ * darker on light cards, lighter on dark cards. Fills (pie slices, bars) use [categoryColor].
+ */
+@Composable
+fun categoryInk(category: Category): Color {
+    val primary = androidx.compose.material3.MaterialTheme.colorScheme.primary
+    return themedTone(category, primary, ink = if (Tracker.colors.isDark) Ink.Light else Ink.Dark)
+}
+
+internal enum class Ink { None, Dark, Light }
+
+/** Hue offset from the theme colour (degrees, kept within ±45 so the theme's feel holds) and lightness. */
+private data class Tone(val hueOffset: Float, val lightness: Float)
+
+/** Soft, never neon. */
+private const val SATURATION = 0.68f
+
+private val Tones = mapOf(
+    // Spending — common ones at least ~20° or clearly different lightness apart
+    "Loan" to Tone(0f, 0.45f),
+    "Food & Dining" to Tone(-40f, 0.52f),
+    "Groceries" to Tone(40f, 0.42f),
+    "Transport" to Tone(22f, 0.60f),
+    "Shopping" to Tone(-22f, 0.60f),
+    "Entertainment" to Tone(-45f, 0.34f),
+    "Rent & Housing" to Tone(12f, 0.30f),
+    "Utilities" to Tone(45f, 0.62f),
+    "Health" to Tone(-12f, 0.66f),
+    "Subscriptions" to Tone(30f, 0.34f),
+    "Education" to Tone(-30f, 0.66f),
+    "Travel" to Tone(8f, 0.62f),
+    // Income
+    "Salary" to Tone(-25f, 0.40f),
+    "Freelance" to Tone(25f, 0.55f),
+    "Business" to Tone(-45f, 0.48f),
+    "Investment" to Tone(45f, 0.45f),
+    "Gift" to Tone(-10f, 0.62f),
+    "Refund" to Tone(15f, 0.66f),
+)
+
+private val Neutral = setOf("Other", com.allenpeter.dailytracker.domain.Categories.CARD_BILL, com.allenpeter.dailytracker.domain.Categories.TRANSFER)
+
+internal fun themedTone(category: Category, primary: Color, ink: Ink = Ink.None): Color {
+    val hsl = FloatArray(3)
+    if (category.name in Neutral) {
+        androidx.core.graphics.ColorUtils.colorToHSL(category.colorArgb.toInt(), hsl)
+    } else {
+        androidx.core.graphics.ColorUtils.colorToHSL(primary.toArgb(), hsl)
+        // A category the app doesn't know (from an old backup): a stable tone from its name.
+        val tone = Tones[category.name] ?: run {
+            val h = (category.name.hashCode() and 0x7fffffff)
+            Tone(((h % 91) - 45).toFloat(), 0.38f + (h / 91 % 28) / 100f)
+        }
+        hsl[0] = ((hsl[0] + tone.hueOffset) % 360f + 360f) % 360f
+        hsl[1] = SATURATION
+        hsl[2] = tone.lightness
+    }
+    when (ink) {
+        Ink.Dark -> hsl[2] = minOf(hsl[2], 0.38f)
+        Ink.Light -> hsl[2] = maxOf(hsl[2], 0.74f)
+        Ink.None -> Unit
+    }
+    return Color(androidx.core.graphics.ColorUtils.HSLToColor(hsl))
 }
 
 private fun lerpToWhite(c: Color, t: Float) = Color(
@@ -125,14 +198,15 @@ private fun lerpToWhite(c: Color, t: Float) = Color(
 @Composable
 fun CategoryAvatar(category: Category, modifier: Modifier = Modifier, size: Dp = 42.dp) {
     val color = categoryColor(category)
+    val ink = categoryInk(category)
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(size * 0.32f))
-            .background(color.copy(alpha = if (Tracker.colors.isDark) 0.22f else 0.12f)),
+            .background(color.copy(alpha = if (Tracker.colors.isDark) 0.22f else 0.16f)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(categoryIcon(category.iconKey), contentDescription = null, tint = color, modifier = Modifier.size(size * 0.52f))
+        Icon(categoryIcon(category.iconKey), contentDescription = null, tint = ink, modifier = Modifier.size(size * 0.52f))
     }
 }
 
