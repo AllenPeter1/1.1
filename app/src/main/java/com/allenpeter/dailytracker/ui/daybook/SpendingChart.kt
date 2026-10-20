@@ -2,6 +2,8 @@ package com.allenpeter.dailytracker.ui.daybook
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +38,8 @@ import com.allenpeter.dailytracker.domain.ChartScale
 import com.allenpeter.dailytracker.domain.Money
 import com.allenpeter.dailytracker.domain.MonthTotal
 import com.allenpeter.dailytracker.ui.components.AppCard
+import com.allenpeter.dailytracker.ui.components.DonutChart
+import com.allenpeter.dailytracker.ui.components.Slice
 import com.allenpeter.dailytracker.ui.components.SegmentedTabs
 import com.allenpeter.dailytracker.ui.theme.Tracker
 import java.time.LocalDate
@@ -67,83 +71,92 @@ private val ChartHeight: Dp = 128.dp
 private fun MonthlyBars(all: List<MonthTotal>, currency: String) {
     val c = Tracker.colors
     val out = MaterialTheme.colorScheme.primary
-    // Months before the first entry are left out, so a new user doesn't see a row of empty months.
+    // Months before the first entry are left out.
     val months = all.dropWhile { it.incomeCents == 0L && it.expenseCents == 0L }.ifEmpty { all.takeLast(1) }
     var selected by rememberSaveable(months.size) { mutableIntStateOf(months.lastIndex) }
     val sel = months[selected.coerceIn(0, months.lastIndex)]
     val saved = sel.incomeCents - sel.expenseCents
     val name = sel.month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
 
-    Text(name, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text(
-        (if (saved >= 0) "Saved " else "Overspent ") + Money.format(kotlin.math.abs(saved), currency),
-        style = MaterialTheme.typography.titleLarge,
-        color = if (saved >= 0) c.income else c.expense,
-    )
-    Text(
-        "In ${Money.format(sel.incomeCents, currency)} · Out ${Money.format(sel.expenseCents, currency)}",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(14.dp))
-
-    val top = months.maxOf { maxOf(it.incomeCents, it.expenseCents) }.coerceAtLeast(1)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        months.forEachIndexed { i, m ->
-            val isSel = i == selected
-            val label = m.month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isSel) out.copy(alpha = 0.08f) else Color.Transparent)
-                    .clickable(onClickLabel = "Show $label") { selected = i }
-                    .padding(vertical = 6.dp)
-                    .semantics { contentDescription = "$label: in ${Money.format(m.incomeCents, currency)}, out ${Money.format(m.expenseCents, currency)}" },
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Row(Modifier.height(ChartHeight), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Bar(m.incomeCents, top, c.income, width = 12.dp)
-                    Bar(m.expenseCents, top, out, width = 12.dp)
-                }
-                Spacer(Modifier.height(6.dp))
+    // Month chips — pick any month to see its circle.
+    if (months.size > 1) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            months.forEachIndexed { i, m ->
+                val on = i == selected
                 Text(
-                    label,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSel) MaterialTheme.colorScheme.onSurface else c.faint,
+                    m.month.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (on) out else c.card2)
+                        .clickable { selected = i }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
         }
+        Spacer(Modifier.height(14.dp))
     }
-    Spacer(Modifier.height(10.dp))
+
+    val total = (sel.incomeCents + sel.expenseCents).coerceAtLeast(1)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Dot(c.income, "Money in")
-        Spacer(Modifier.width(14.dp))
-        Dot(out, "Money out")
+        DonutChart(
+            slices = listOf(Slice(sel.incomeCents.toFloat(), c.income), Slice(sel.expenseCents.toFloat(), out)),
+            size = 150.dp,
+            thickness = 20.dp,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(if (saved >= 0) "Saved" else "Overspent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    Money.format(kotlin.math.abs(saved), currency, showDecimals = false),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (saved >= 0) c.income else c.expense,
+                    maxLines = 1,
+                )
+                Text(name, style = MaterialTheme.typography.labelSmall, color = c.faint)
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Legend(c.income, "Money in", Money.format(sel.incomeCents, currency), sel.incomeCents * 100 / total)
+            Legend(out, "Money out", Money.format(sel.expenseCents, currency), sel.expenseCents * 100 / total)
+        }
     }
     // One plain sentence comparing with the month before.
     val prev = months.getOrNull(selected - 1)
-    if (prev != null && (prev.incomeCents > 0 || prev.expenseCents > 0)) {
-        val prevName = prev.month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
-        val before = prev.incomeCents - prev.expenseCents
-        Spacer(Modifier.height(8.dp))
-        Text(
-            when {
-                saved > before -> "You kept more in $name than in $prevName."
-                saved < before -> "You kept less in $name than in $prevName."
-                else -> "About the same as $prevName."
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    } else if (months.size == 1) {
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "More months appear here as you keep using Daysum.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    Spacer(Modifier.height(12.dp))
+    Text(
+        when {
+            prev != null && (prev.incomeCents > 0 || prev.expenseCents > 0) -> {
+                val prevName = prev.month.month.getDisplayName(TextStyle.FULL, Locale.getDefault())
+                val before = prev.incomeCents - prev.expenseCents
+                when {
+                    saved > before -> "You kept more in $name than in $prevName."
+                    saved < before -> "You kept less in $name than in $prevName."
+                    else -> "About the same as $prevName."
+                }
+            }
+            months.size == 1 -> "Earlier months appear here as you keep using Daysum."
+            else -> ""
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun Legend(color: Color, label: String, amount: String, percent: Long) {
+    Row(verticalAlignment = Alignment.Top) {
+        Box(Modifier.padding(top = 4.dp).size(10.dp).clip(RoundedCornerShape(5.dp)).background(color))
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(amount, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        Text("$percent%", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -192,7 +205,14 @@ private fun DailyBars(days: List<DayBar>, today: LocalDate, currency: String) {
         )
         Spacer(Modifier.height(4.dp))
     }
-    Row(Modifier.fillMaxWidth().height(ChartHeight), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    // Wide enough bars that every date fits underneath; scrolls sideways and opens at today.
+    val scroll = rememberScrollState()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.LaunchedEffect(days.size) {
+        val dayWidth = with(density) { 30.dp.toPx() }
+        scroll.scrollTo(((today.dayOfMonth - 6) * dayWidth).toInt().coerceAtLeast(0))
+    }
+    Row(Modifier.fillMaxWidth().horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         days.forEach { d ->
             val future = d.day.isAfter(today)
             val isToday = d.day == today
@@ -205,38 +225,52 @@ private fun DailyBars(days: List<DayBar>, today: LocalDate, currency: String) {
                 else -> c.card2
             }
             val fraction = if (future || d.cents <= 0) 0f else (d.cents.toFloat() / scale).coerceAtMost(1f)
-            Box(
+            Column(
                 Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
+                    .width(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSel) bar.copy(alpha = 0.1f) else Color.Transparent)
                     .clickable(enabled = !future, onClickLabel = d.day.format(fmt)) {
                         selectedDay = if (isSel) null else d.day.toEpochDay()
-                    },
-                contentAlignment = Alignment.BottomCenter,
+                    }
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height((ChartHeight - 4.dp) * fraction + 4.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(color),
+                Box(Modifier.height(ChartHeight).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                    Box(
+                        Modifier
+                            .width(16.dp)
+                            .height((ChartHeight - 4.dp) * fraction + 4.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(color),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                // The date under every bar; today and the tapped day stand out.
+                Text(
+                    "${d.day.dayOfMonth}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (isToday || isSel) FontWeight.Bold else FontWeight.Normal,
+                    color = when {
+                        isToday || isSel -> bar
+                        future -> c.faint.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                Text(
+                    d.day.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.faint,
                 )
             }
         }
     }
     Spacer(Modifier.height(6.dp))
-    Box(Modifier.fillMaxWidth()) {
-        Text("1", style = MaterialTheme.typography.labelSmall, color = c.faint, modifier = Modifier.align(Alignment.CenterStart))
-        Text("${days.size}", style = MaterialTheme.typography.labelSmall, color = c.faint, modifier = Modifier.align(Alignment.CenterEnd))
-        // "Today" sits under today's bar.
-        val before = (today.dayOfMonth - 1).toFloat()
-        val after = (days.size - today.dayOfMonth).toFloat()
-        Row(Modifier.fillMaxWidth()) {
-            if (before > 0f) Spacer(Modifier.weight(before))
-            Text("Today", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = bar, textAlign = TextAlign.Center)
-            if (after > 0f) Spacer(Modifier.weight(after))
-        }
-    }
+    Text(
+        "Swipe for more days · tap a day to see it",
+        style = MaterialTheme.typography.labelSmall,
+        color = c.faint,
+    )
 }
 
 @Composable
