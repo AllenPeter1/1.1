@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -62,12 +63,40 @@ fun GoalsCard(
     currency: String,
     onSave: (Goal) -> Unit,
     onDelete: (Goal) -> Unit,
+    /** 8 · Forecast from the user's usual monthly leftover; null hides it. */
+    plan: (Goal) -> com.allenpeter.dailytracker.domain.MoneyInsights.GoalPlan? = { null },
 ) {
     var creating by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var party by androidx.compose.runtime.remember { mutableStateOf<Party?>(null) }
     val c = Tracker.colors
+
+    /** Adds (or takes out) money, with the piggy-bank animation. */
+    fun change(g: Goal, delta: Long) {
+        val updated = g.copy(savedCents = (g.savedCents + delta).coerceAtLeast(0))
+        onSave(updated)
+                // Money in the piggy bank: a short coin-drop animation, and a big one when the goal is reached.
+                if (delta > 0) {
+                    party = if (updated.done && !g.done) {
+                        Party("Goal reached! 🎉", "You saved ${Money.format(updated.savedCents, currency)} for ${updated.name}. Great saving!", reached = true)
+                    } else {
+                        Party(
+                            "+${Money.format(delta, currency)} saved",
+                            "${updated.name} · ${(updated.fraction * 100).toInt()}% there" +
+                                if (!updated.done) " · ${Money.format(updated.leftCents, currency)} to go" else "",
+                        )
+                    }
+                } else if (delta < 0) {
+                    val taken = g.savedCents - updated.savedCents
+                    party = Party(
+                        "−${Money.format(taken, currency)} taken out",
+                        if (updated.savedCents == 0L) "${updated.name} · the piggy bank is empty now"
+                        else "${updated.name} · ${Money.format(updated.savedCents, currency)} still saved · ${(updated.fraction * 100).toInt()}%",
+                        withdraw = true,
+                    )
+                }
+    }
     AppCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Flag, contentDescription = null, tint = c.income, modifier = Modifier.size(20.dp))
@@ -120,6 +149,28 @@ fun GoalsCard(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                     ) { Text("Add money") }
                 }
+                if (!g.done) plan(g)?.let { p ->
+                    // "Put aside AED472 a month and it's yours by February."
+                    val by = p.by.month.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault()) +
+                        (if (p.by.year != java.time.LocalDate.now().year) " ${p.by.year}" else "")
+                    val step = minOf(p.monthlyCents, g.leftCents)
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(c.incomeSoft).padding(12.dp),
+                    ) {
+                        Text(
+                            if (p.months == 1) "Your usual monthly leftover (${Money.format(p.monthlyCents, currency, showDecimals = false)}) covers it — you could have it by $by."
+                            else "Put aside ${Money.format(minOf(p.monthlyCents, (g.leftCents + p.months - 1) / p.months), currency, showDecimals = false)} a month and it's yours by $by.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.income,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FilledTonalButton(
+                            onClick = { change(g, step) },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) { Text("Put aside ${Money.format(step, currency, showDecimals = false)} now") }
+                    }
+                }
             }
         }
     }
@@ -156,29 +207,8 @@ fun GoalsCard(
             currency = currency,
             onDismiss = { addingId = null },
             onChange = { delta ->
-                val updated = g.copy(savedCents = (g.savedCents + delta).coerceAtLeast(0))
-                onSave(updated)
+                change(g, delta)
                 addingId = null
-                // Money in the piggy bank: a short coin-drop animation, and a big one when the goal is reached.
-                if (delta > 0) {
-                    party = if (updated.done && !g.done) {
-                        Party("Goal reached! 🎉", "You saved ${Money.format(updated.savedCents, currency)} for ${updated.name}. Great saving!", reached = true)
-                    } else {
-                        Party(
-                            "+${Money.format(delta, currency)} saved",
-                            "${updated.name} · ${(updated.fraction * 100).toInt()}% there" +
-                                if (!updated.done) " · ${Money.format(updated.leftCents, currency)} to go" else "",
-                        )
-                    }
-                } else if (delta < 0) {
-                    val taken = g.savedCents - updated.savedCents
-                    party = Party(
-                        "−${Money.format(taken, currency)} taken out",
-                        if (updated.savedCents == 0L) "${updated.name} · the piggy bank is empty now"
-                        else "${updated.name} · ${Money.format(updated.savedCents, currency)} still saved · ${(updated.fraction * 100).toInt()}%",
-                        withdraw = true,
-                    )
-                }
             },
         )
     }
@@ -189,6 +219,7 @@ fun GoalsCard(
 }
 
 private data class Party(val title: String, val subtitle: String, val reached: Boolean = false, val withdraw: Boolean = false)
+
 
 @Composable
 private fun GoalDialog(

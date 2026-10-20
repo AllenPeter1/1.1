@@ -12,6 +12,7 @@ import com.allenpeter.dailytracker.domain.Dates
 import com.allenpeter.dailytracker.domain.Insights
 import com.allenpeter.dailytracker.domain.MonthTotal
 import com.allenpeter.dailytracker.domain.MonthlyTrend
+import com.allenpeter.dailytracker.domain.MoneyInsights
 import com.allenpeter.dailytracker.domain.Period
 import com.allenpeter.dailytracker.domain.Totals
 import com.allenpeter.dailytracker.domain.TxType
@@ -55,6 +56,17 @@ data class DaybookUiState(
     val goals: List<com.allenpeter.dailytracker.domain.Goal> = emptyList(),
     /** In / out / transfers per currency, when more than the main currency is used. */
     val byCurrency: List<com.allenpeter.dailytracker.data.db.CurrencyTotals> = emptyList(),
+    /** Fixed payments vs everyday spending in the chosen period. */
+    val split: MoneyInsights.Split = MoneyInsights.Split(0, 0, emptyList()),
+    /** This month: everyday spending split out, safe-to-spend and where the month ends. */
+    val monthSplit: MoneyInsights.Split = MoneyInsights.Split(0, 0, emptyList()),
+    val safe: MoneyInsights.Safe? = null,
+    val places: List<MoneyInsights.Place> = emptyList(),
+    val comparison: MoneyInsights.Comparison? = null,
+    val pattern: MoneyInsights.Pattern? = null,
+    /** The usual monthly leftover, for goal forecasts (average of positive months). */
+    val monthlyLeftovers: List<Long> = emptyList(),
+    val today: LocalDate = LocalDate.now(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -102,14 +114,50 @@ class DaybookViewModel(
 
     private val trendAndCats = combine(trend, monthByCategory, byCurrency) { t, c, fx -> Triple(t, c, fx) }
 
+    private fun spends(list: List<TxEntity>): List<MoneyInsights.Spend> =
+        list.filter { it.type == TxType.EXPENSE.name && it.inMainTotals }
+            .map { MoneyInsights.Spend(LocalDate.ofEpochDay(it.epochDay), it.category, it.amountCents, it.note) }
+
+    /** This month, the same days last month, and the last 8 weeks — for the insight cards. */
+    private val insightData = today.flatMapLatest { d ->
+        combine(
+            repository.txBetween(d.withDayOfMonth(1).toEpochDay()..d.toEpochDay()),
+            repository.txBetween(Insights.sameDaysLastMonth(d)),
+            repository.txBetween(d.minusDays(55).toEpochDay()..d.toEpochDay()),
+        ) { month, before, weeks ->
+            val monthMain = month.filter { it.inMainTotals }
+            val income = monthMain.filter { it.type == TxType.INCOME.name }.sumOf { it.amountCents }
+            val expense = monthMain.filter { it.type == TxType.EXPENSE.name }.sumOf { it.amountCents }
+            val todaySpent = monthMain.filter { it.type == TxType.EXPENSE.name && it.epochDay == d.toEpochDay() }.sumOf { it.amountCents }
+            val monthSpends = spends(month)
+            InsightData(
+                monthSplit = MoneyInsights.split(monthSpends),
+                safe = MoneyInsights.safeToSpend(income, expense, todaySpent, d),
+                comparison = MoneyInsights.compare(monthSpends, spends(before)),
+                pattern = MoneyInsights.pattern(spends(weeks), d.minusDays(55), d),
+            )
+        }
+    }
+
+    private data class InsightData(
+        val monthSplit: MoneyInsights.Split,
+        val safe: MoneyInsights.Safe?,
+        val comparison: MoneyInsights.Comparison?,
+        val pattern: MoneyInsights.Pattern?,
+    )
+
+    private val trendCatsInsights = combine(trendAndCats, insightData) { a, b -> a to b }
+
     val state: StateFlow<DaybookUiState> = combine(
         settingsRepository.settings,
         periodItems,
         month,
         today,
-        trendAndCats,
-    ) { settings, items, insight, day, (months, cats, fx) ->
+        trendCatsInsights,
+    ) { settings, items, insight, day, (tc, extra) ->
+        val (months, cats, fx) = tc
         val main = items.filter { it.inMainTotals }
+        val periodSpends = spends(items)
         DaybookUiState(
             loading = false,
             currencyCode = settings.currencyCode,
@@ -134,6 +182,14 @@ class DaybookViewModel(
             categoryBudgets = com.allenpeter.dailytracker.domain.CategoryBudgets.statuses(settings.categoryBudgets, cats),
             goals = settings.goals,
             byCurrency = fx.takeIf { list -> list.any { it.currency.isNotEmpty() || it.transferIn > 0 || it.transferOut > 0 } }.orEmpty(),
+            split = MoneyInsights.split(periodSpends),
+            monthSplit = extra.monthSplit,
+            safe = extra.safe,
+            places = MoneyInsights.topPlaces(periodSpends),
+            comparison = extra.comparison,
+            pattern = extra.pattern,
+            monthlyLeftovers = months.filter { it.incomeCents > 0 }.map { it.incomeCents - it.expenseCents },
+            today = day,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DaybookUiState())
 

@@ -873,3 +873,69 @@ class BundledPaymentsTest {
         assertEquals(1, BankSms.splitPayments("Purchase of AED 54.75 with Debit Card ending 1234 at LULU. Avl Balance is AED 3,210.50.").size)
     }
 }
+
+/** Daybook insight numbers, checked against KS's October. */
+class MoneyInsightsTest {
+    private val today = LocalDate.of(2026, 10, 20)
+    private fun s(day: Int, cat: String, cents: Long, note: String = "") = MoneyInsights.Spend(LocalDate.of(2026, 10, day), cat, cents, note)
+    private val october = listOf(
+        s(1, "Loan", 350000, "ADCB Loan"), s(15, "Food & Dining", 1300, "Metro Restaurant"),
+        s(17, "Entertainment", 3750, "Movie"), s(20, "Other", 4173, "Monishsuresh · INR 1000.00 @ 0.0417"),
+        s(10, "Other", 50000), s(12, "Food & Dining", 1000, "Metro Restaurant"),
+    )
+
+    @Test fun fixedVsEveryday() {
+        val split = MoneyInsights.split(october)
+        assertEquals(350000, split.fixedCents)
+        assertEquals(60223, split.everydayCents)
+        assertEquals(listOf("Loan"), split.fixedNames)
+        assertEquals(3011, MoneyInsights.everydayPerDay(split.everydayCents, today))  // ≈ AED30 a day, not AED203
+        // Loan counted once + everyday at today's pace for 31 days.
+        assertEquals(350000 + 3011L * 31, MoneyInsights.monthEnd(split, today))
+    }
+
+    @Test fun safeToSpend() {
+        val safe = MoneyInsights.safeToSpend(605976, 406050, 0, today)!!
+        assertEquals(12, safe.daysLeft)
+        assertEquals(199926, safe.leftCents)
+        assertEquals(16660, safe.perDayCents)          // ≈ AED166 a day
+        assertNull(MoneyInsights.safeToSpend(0, 1000, 0, today))
+        assertEquals(0, MoneyInsights.safeToSpend(1000, 5000, 0, today)!!.perDayCents)
+    }
+
+    @Test fun topPlaces() {
+        val top = MoneyInsights.topPlaces(october)
+        assertEquals("ADCB Loan", top[0].name)
+        assertEquals("Other", top[1].name)           // no shop name → category
+        val metro = MoneyInsights.topPlaces(october, limit = 5).first { it.name == "Metro Restaurant" }
+        assertEquals(2, metro.count); assertEquals(2300, metro.cents)
+        assertTrue(top.any { it.name == "Monishsuresh" })
+    }
+
+    @Test fun compareWithLastMonth() {
+        val sept = listOf(MoneyInsights.Spend(LocalDate.of(2026, 9, 5), "Food & Dining", 14000), MoneyInsights.Spend(LocalDate.of(2026, 9, 2), "Loan", 350000))
+        val cmp = MoneyInsights.compare(october, sept)!!
+        assertEquals(14000, cmp.everydayBefore)        // the loan is left out
+        assertTrue(cmp.changes.none { it.category == "Loan" })
+        assertEquals(-84, cmp.changes.first { it.category == "Food & Dining" }.percent)
+        assertNull(MoneyInsights.compare(october, emptyList()))
+    }
+
+    @Test fun weekdayPattern() {
+        val from = today.minusDays(55)
+        val spends = generateSequence(from) { it.plusDays(1) }.takeWhile { !it.isAfter(today) }
+            .map { d -> MoneyInsights.Spend(d, "Food & Dining", if (d.dayOfWeek.value in 5..6) 9000 else 2000) }.toList()
+        val p = MoneyInsights.pattern(spends, from, today, Locale.ENGLISH)!!
+        assertEquals(setOf(DayOfWeek.FRIDAY, DayOfWeek.SATURDAY), p.top)
+        assertTrue(p.sentence, p.sentence.startsWith("You spend most on Fridays and Saturdays"))
+        assertNull(MoneyInsights.pattern(spends.take(5), from, today, Locale.ENGLISH))
+    }
+
+    @Test fun goalForecast() {
+        val plan = MoneyInsights.goalPlan(188500, listOf(199926), today)!!
+        assertEquals(1, plan.months)
+        assertEquals(java.time.YearMonth.of(2026, 11), plan.by)
+        assertEquals(4, MoneyInsights.goalPlan(188500, listOf(50000), today)!!.months)
+        assertNull(MoneyInsights.goalPlan(188500, listOf(-1000), today))
+    }
+}

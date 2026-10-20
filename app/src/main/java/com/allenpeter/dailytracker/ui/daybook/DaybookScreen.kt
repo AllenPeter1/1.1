@@ -226,8 +226,27 @@ fun DaybookScreen(
             item(key = "review") { PaymentsReviewCard(spotted, state.currencyCode) }
         }
         item(key = "balance") { Box(Modifier.tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.BALANCE)) { BalanceCard(state) } }
-        if (state.totals.totalCents > 0) {
-            item(key = "split") { MoneySplitCard(state) }
+        // 1 · Safe to spend — always about the current month.
+        state.safe?.let { safe ->
+            item(key = "safe") { SafeToSpendCard(safe, state.today, state.currencyCode) }
+        }
+        val thisMonth = state.period == com.allenpeter.dailytracker.domain.Period.THIS_MONTH
+        val monthEnd = if (state.today.dayOfMonth >= 3 && state.monthSplit.totalCents > 0) {
+            com.allenpeter.dailytracker.domain.MoneyInsights.monthEnd(state.monthSplit, state.today)
+        } else {
+            null
+        }
+        // 9 · Fixed payments vs everyday spending (replaces the in-vs-out donut, which repeated the card above).
+        if (state.split.totalCents > 0) {
+            item(key = "split") {
+                FixedEverydayCard(
+                    split = state.split,
+                    periodLabel = state.period.label,
+                    everydayPerDay = if (thisMonth) com.allenpeter.dailytracker.domain.MoneyInsights.everydayPerDay(state.monthSplit.everydayCents, state.today) else null,
+                    monthEnd = if (thisMonth) monthEnd else null,
+                    currency = state.currencyCode,
+                )
+            }
         }
         item(key = "goals") {
             GoalsCard(
@@ -238,21 +257,34 @@ fun DaybookScreen(
                     vm.deleteGoal(g.id)
                     messenger.show("Goal deleted", "Undo") { vm.saveGoal(g) }
                 },
+                // 8 · When the goal is reached at the usual monthly leftover.
+                plan = { g -> com.allenpeter.dailytracker.domain.MoneyInsights.goalPlan(g.leftCents, state.monthlyLeftovers, state.today) },
             )
         }
         val insight = state.insight
-        if (insight.spentCents > 0) {
+        if (insight.spentCents > 0 && state.comparison == null) {
             item(key = "insight") {
                 InsightCard(
                     compare = insight.compare,
-                    average = "You spend about ${Money.format(insight.dailyAverageCents, state.currencyCode)} a day this month.",
+                    // Everyday spending only: a loan or rent isn't spread over the month as if paid daily.
+                    average = "Everyday spending: about ${Money.format(com.allenpeter.dailytracker.domain.MoneyInsights.everydayPerDay(state.monthSplit.everydayCents, state.today), state.currencyCode)} a day this month (bills counted separately).",
                     down = (insight.compare ?: "").contains("less"),
                 )
             }
         }
+        // 5 · This month vs the same days last month.
+        state.comparison?.takeIf { it.changes.isNotEmpty() }?.let { cmp ->
+            item(key = "compare") { CompareCard(cmp, state.today, state.currencyCode) }
+        }
+        // 6 · Weekday pattern (after a few weeks of entries).
+        state.pattern?.let { pt ->
+            item(key = "pattern") { PatternCard(pt) }
+        }
 
-        if (state.trend.any { it.expenseCents > 0 || it.incomeCents > 0 }) {
-            item(key = "trend") { TrendCard(state.trend, state.currencyCode) }
+        // Months before the first entry are left out, so a new user doesn't see an empty chart.
+        val trendMonths = state.trend.dropWhile { it.expenseCents == 0L && it.incomeCents == 0L }
+        if (trendMonths.size >= 2) {
+            item(key = "trend") { TrendCard(trendMonths, state.currencyCode, monthEnd) }
         }
 
         if (!state.loading && state.count == 0) {
@@ -284,6 +316,11 @@ fun DaybookScreen(
                     }
                 }
             }
+        }
+        // 4 · Top places: the shops and people the money went to.
+        if (state.places.size >= 2) {
+            item(key = "placesTitle") { SectionHeader("Top places") }
+            item(key = "places") { TopPlacesCard(state.places, state.currencyCode) }
         }
 
         state.days.forEach { day ->
@@ -418,16 +455,11 @@ private fun BudgetCard(insight: MonthInsight, currency: String, onEdit: () -> Un
  * see its money in, money out and what was saved.
  */
 @Composable
-private fun TrendCard(months: List<MonthTotal>, currency: String) {
+private fun TrendCard(months: List<MonthTotal>, currency: String, monthEnd: Long?) {
     val c = Tracker.colors
-    val today = remember { java.time.LocalDate.now() }
     val current = months.last()
-    // Where this month ends if spending continues at the same pace.
-    val projected = if (today.dayOfMonth >= 3 && current.expenseCents > 0) {
-        current.expenseCents * today.lengthOfMonth() / today.dayOfMonth
-    } else {
-        current.expenseCents
-    }
+    // Where this month ends: fixed payments once + everyday spending at today's pace.
+    val projected = maxOf(monthEnd ?: current.expenseCents, current.expenseCents)
     val avg = MonthlyTrend.averageSpend(months)
     val top = maxOf(months.maxOf { maxOf(it.expenseCents, it.incomeCents) }, projected, avg ?: 0L).coerceAtLeast(1)
     var selected by rememberSaveable { mutableStateOf(months.lastIndex) }
@@ -501,9 +533,11 @@ private fun TrendCard(months: List<MonthTotal>, currency: String) {
                     val p1 = points[i - 1]
                     val p2 = points[i]
                     val p3 = points[minOf(i + 1, points.lastIndex)]
+                    // Control points never go below the zero line, so the curve can't show "negative" spending.
+                    val floor = y(0)
                     cubicTo(
-                        p1.x + (p2.x - p0.x) / 6f, p1.y + (p2.y - p0.y) / 6f,
-                        p2.x - (p3.x - p1.x) / 6f, p2.y - (p3.y - p1.y) / 6f,
+                        p1.x + (p2.x - p0.x) / 6f, minOf(floor, p1.y + (p2.y - p0.y) / 6f),
+                        p2.x - (p3.x - p1.x) / 6f, minOf(floor, p2.y - (p3.y - p1.y) / 6f),
                         p2.x, p2.y,
                     )
                 }
