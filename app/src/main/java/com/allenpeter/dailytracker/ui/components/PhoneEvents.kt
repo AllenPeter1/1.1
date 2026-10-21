@@ -209,10 +209,20 @@ fun CalendarInviteCard(access: PhoneCalendarAccess) {
 fun CalendarsDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
     val context = LocalContext.current
     var cals by remember { mutableStateOf<List<PhoneCalendar.Cal>?>(null) }
+    var counts by remember { mutableStateOf<Map<Long, Int>>(emptyMap()) }
     var tick by remember { mutableIntStateOf(0) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
+    var reload by remember { mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(reload) {
         PhoneCalendar.requestSync()
-        cals = withContext(Dispatchers.IO) { PhoneCalendar.calendars(context) }
+        withContext(Dispatchers.IO) {
+            cals = PhoneCalendar.calendars(context)
+            counts = PhoneCalendar.eventCounts(context)
+        }
+    }
+    // Re-read when a sync lands while the list is open.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val stop = PhoneCalendar.observe(context) { reload++ }
+        onDispose { stop() }
     }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -255,9 +265,11 @@ fun CalendarsDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
                                 androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                                 androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
                                     androidx.compose.material3.Text(cal.name, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                    val n = counts[cal.id] ?: 0
                                     val sub = buildString {
-                                        if (cal.account.isNotBlank() && cal.account != cal.name) append(cal.account)
-                                        if (!cal.syncing) { if (isNotEmpty()) append(" · "); append("not syncing on this phone") }
+                                        if (cal.account.isNotBlank() && cal.account != cal.name) append(cal.account).append(" · ")
+                                        append(if (n == 0) "no events on this phone" else "$n events on this phone")
+                                        if (!cal.syncing) append(" · not syncing")
                                     }
                                     if (sub.isNotEmpty()) androidx.compose.material3.Text(
                                         sub,
@@ -269,6 +281,17 @@ fun CalendarsDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
                             }
                         }
                     }
+                }
+                androidx.compose.foundation.layout.Spacer(Modifier.height(10.dp))
+                androidx.compose.material3.Text(
+                    "Missing events? Android copies Google Calendar onto the phone only when Calendar sync is on for that account. " +
+                        "Open account sync → your Google account → turn on Calendar → Sync now.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.OutlinedButton(onClick = { PhoneCalendar.openAccountSync(context) }) { Text("Open account sync") }
+                    androidx.compose.material3.OutlinedButton(onClick = { reload++ }) { Text("Sync now") }
                 }
                 androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
                 androidx.compose.material3.Text(

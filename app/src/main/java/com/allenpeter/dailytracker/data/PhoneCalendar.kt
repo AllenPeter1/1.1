@@ -106,6 +106,36 @@ object PhoneCalendar {
         return Choice(p.getStringSet("cal_on", emptySet()).orEmpty(), p.getStringSet("cal_off", emptySet()).orEmpty())
     }
 
+    /**
+     * How many events each calendar has on the phone from a month ago to two months ahead —
+     * 0 for a calendar that should have events means the phone isn't receiving them.
+     */
+    fun eventCounts(context: Context, today: LocalDate = LocalDate.now()): Map<Long, Int> {
+        if (!canRead(context)) return emptyMap()
+        val zone = ZoneId.systemDefault()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+            ContentUris.appendId(it, today.minusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli())
+            ContentUris.appendId(it, today.plusMonths(2).atStartOfDay(zone).toInstant().toEpochMilli())
+        }.build()
+        val counts = HashMap<Long, Int>()
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(CalendarContract.Instances.CALENDAR_ID), null, null, null)?.use { c ->
+                while (c.moveToNext()) counts.merge(c.getLong(0), 1, Int::plus)
+            }
+        }
+        return counts
+    }
+
+    /** Android's account sync screen, where "Calendar" sync is switched on per Google account. */
+    fun openAccountSync(context: Context) {
+        val ok = runCatching {
+            context.startActivity(Intent(android.provider.Settings.ACTION_SYNC_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (!ok) runCatching {
+            context.startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
     fun isShown(context: Context, cal: Cal): Boolean = choice(context).shows(cal.id, cal.visible)
 
     fun setShown(context: Context, cal: Cal, show: Boolean) {
