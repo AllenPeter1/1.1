@@ -344,6 +344,17 @@ fun SettingsScreen() {
                     }
                 },
             )
+            if (phoneCal.allowed && calShowing) {
+                var pickCalendars by remember { mutableStateOf(false) }
+                SettingRow(
+                    Icons.Rounded.Schedule,
+                    "Choose calendars",
+                    "Birthdays, holidays, other accounts — pick what shows in Daysum",
+                ) { pickCalendars = true }
+                if (pickCalendars) {
+                    com.allenpeter.dailytracker.ui.components.CalendarsDialog(onDismiss = { pickCalendars = false }, onChanged = {})
+                }
+            }
             SwitchRow(
                 Icons.Rounded.RecordVoiceOver,
                 "Talk back",

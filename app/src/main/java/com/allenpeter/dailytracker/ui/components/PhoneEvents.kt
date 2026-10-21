@@ -5,12 +5,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -62,7 +65,11 @@ fun rememberPhoneCalendar(): PhoneCalendarAccess {
         if (now && !allowed) PhoneCalendar.setShowing(context, true)
         allowed = now
         version++
-        onPauseOrDispose { }
+        // Ask Android to fetch new events (added on the web or another phone) …
+        if (now) PhoneCalendar.requestSync()
+        // … and show them as soon as they land, while Daysum is open.
+        val stop = if (now) PhoneCalendar.observe(context) { version++ } else ({})
+        onPauseOrDispose { stop() }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
@@ -192,4 +199,84 @@ fun CalendarInviteCard(access: PhoneCalendarAccess) {
             }
         }
     }
+}
+
+/**
+ * Settings → "Choose calendars": every calendar on the phone with a tick box. Some calendars
+ * (Birthdays, Holidays, a second account) start hidden on the phone — this shows them in Daysum.
+ */
+@Composable
+fun CalendarsDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    var cals by remember { mutableStateOf<List<PhoneCalendar.Cal>?>(null) }
+    var tick by remember { mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        PhoneCalendar.requestSync()
+        cals = withContext(Dispatchers.IO) { PhoneCalendar.calendars(context) }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { androidx.compose.material3.Text("Done") } },
+        title = { androidx.compose.material3.Text("Calendars to show") },
+        text = {
+            val list = cals
+            androidx.compose.foundation.layout.Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            ) {
+                androidx.compose.material3.Text(
+                    "Tick the calendars you want in Daysum. New events appear within a few seconds of syncing.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                when {
+                    list == null -> androidx.compose.material3.Text("Loading…")
+                    list.isEmpty() -> androidx.compose.material3.Text("No calendars found on this phone. Add your Google account in Android Settings → Accounts.")
+                    else -> list.forEach { cal ->
+                        key(cal.id, tick) {
+                            val shown = PhoneCalendar.isShown(context, cal)
+                            androidx.compose.foundation.layout.Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        PhoneCalendar.setShown(context, cal, !shown)
+                                        tick++
+                                        onChanged()
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                androidx.compose.material3.Checkbox(checked = shown, onCheckedChange = null)
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+                                androidx.compose.foundation.layout.Box(
+                                    Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(androidx.compose.ui.graphics.Color(cal.color or 0xFF000000.toInt())),
+                                )
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                                androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                                    androidx.compose.material3.Text(cal.name, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, maxLines = 1)
+                                    val sub = buildString {
+                                        if (cal.account.isNotBlank() && cal.account != cal.name) append(cal.account)
+                                        if (!cal.syncing) { if (isNotEmpty()) append(" · "); append("not syncing on this phone") }
+                                    }
+                                    if (sub.isNotEmpty()) androidx.compose.material3.Text(
+                                        sub,
+                                        style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                androidx.compose.material3.Text(
+                    "Tasks made in Google Calendar are kept by Google Tasks online, not on the phone, so Daysum can't show them. Add them as Daysum tasks instead.",
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
 }

@@ -52,6 +52,108 @@ object PhoneCalendar {
         context.getSharedPreferences(PREFS, 0).edit().putBoolean("dismissed", true).apply()
     }
 
+    // ---- Which of the phone's calendars to show ----
+
+    /** One calendar on the phone: "Holidays in India", "Birthdays", "ks@gmail.com" … */
+    data class Cal(val id: Long, val name: String, val account: String, val color: Int, val visible: Boolean, val syncing: Boolean)
+
+    fun calendars(context: Context): List<Cal> {
+        if (!canRead(context)) return emptyList()
+        val cols = arrayOf(
+            CalendarContract.Calendars._ID,
+            CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+            CalendarContract.Calendars.ACCOUNT_NAME,
+            CalendarContract.Calendars.CALENDAR_COLOR,
+            CalendarContract.Calendars.VISIBLE,
+            CalendarContract.Calendars.SYNC_EVENTS,
+        )
+        val out = ArrayList<Cal>()
+        runCatching {
+            context.contentResolver.query(CalendarContract.Calendars.CONTENT_URI, cols, null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    out += Cal(
+                        id = c.getLong(0),
+                        name = c.getString(1)?.ifBlank { null } ?: "Calendar",
+                        account = c.getString(2).orEmpty(),
+                        color = c.getInt(3),
+                        visible = c.getInt(4) == 1,
+                        syncing = c.getInt(5) == 1,
+                    )
+                }
+            }
+        }
+        return out.sortedWith(compareBy<Cal> { it.account.lowercase() }.thenBy { it.name.lowercase() })
+    }
+
+    /**
+     * The user's own choice per calendar in Daysum. A calendar hidden in the phone's calendar app
+     * (or never switched on there, like a new "Birthdays" calendar) can still be shown here, and
+     * the other way round. No choice = follow the phone.
+     */
+    private class Choice(val on: Set<String>, val off: Set<String>) {
+        fun shows(calendarId: Long, phoneVisible: Boolean): Boolean {
+            val k = calendarId.toString()
+            return when {
+                k in on -> true
+                k in off -> false
+                else -> phoneVisible
+            }
+        }
+    }
+
+    private fun choice(context: Context): Choice {
+        val p = context.getSharedPreferences(PREFS, 0)
+        return Choice(p.getStringSet("cal_on", emptySet()).orEmpty(), p.getStringSet("cal_off", emptySet()).orEmpty())
+    }
+
+    fun isShown(context: Context, cal: Cal): Boolean = choice(context).shows(cal.id, cal.visible)
+
+    fun setShown(context: Context, cal: Cal, show: Boolean) {
+        val p = context.getSharedPreferences(PREFS, 0)
+        val on = p.getStringSet("cal_on", emptySet()).orEmpty().toMutableSet()
+        val off = p.getStringSet("cal_off", emptySet()).orEmpty().toMutableSet()
+        val k = cal.id.toString()
+        on -= k; off -= k
+        if (show != cal.visible) (if (show) on else off) += k
+        p.edit().putStringSet("cal_on", on).putStringSet("cal_off", off).apply()
+    }
+
+    /**
+     * Asks Android to sync the phone's calendars now, so events added on the web or another
+     * device arrive sooner. Harmless if the phone ignores it.
+     */
+    fun requestSync() {
+        runCatching {
+            val extras = android.os.Bundle().apply {
+                putBoolean(android.content.ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                putBoolean(android.content.ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+            }
+            android.content.ContentResolver.requestSync(null, CalendarContract.AUTHORITY, extras)
+        }
+    }
+
+    /**
+     * Calls [onChange] whenever anything in the phone's calendars changes (an event added in
+     * Google Calendar, a sync finishing). Returns the function that stops listening.
+     */
+    fun observe(context: Context, onChange: () -> Unit): () -> Unit {
+        if (!canRead(context)) return {}
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val fire = Runnable { onChange() }
+        val observer = object : android.database.ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean) {
+                // A sync changes many rows at once: wait for it to settle, then read once.
+                handler.removeCallbacks(fire)
+                handler.postDelayed(fire, 700)
+            }
+        }
+        val ok = runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, observer) }.isSuccess
+        return {
+            handler.removeCallbacks(fire)
+            if (ok) runCatching { context.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+
     /** Events on [day], all-day ones first, then by start time. Empty without permission. */
     fun eventsOn(context: Context, day: LocalDate): List<Event> {
         if (!canRead(context)) return emptyList()
@@ -71,12 +173,14 @@ object PhoneCalendar {
             CalendarContract.Instances.DISPLAY_COLOR,
             CalendarContract.Instances.EVENT_LOCATION,
             CalendarContract.Instances.VISIBLE,
+            CalendarContract.Instances.CALENDAR_ID,
         )
         val out = ArrayList<Event>()
+        val choice = choice(context)
         runCatching {
             context.contentResolver.query(uri, cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
                 while (c.moveToNext()) {
-                    if (c.getInt(7) == 0) continue // calendar hidden by the user
+                    if (!choice.shows(c.getLong(8), c.getInt(7) == 1)) continue // calendar hidden by the user
                     val allDay = c.getInt(4) == 1
                     val s = c.getLong(2)
                     val e = c.getLong(3)
@@ -142,12 +246,14 @@ object PhoneCalendar {
             CalendarContract.Instances.DISPLAY_COLOR,
             CalendarContract.Instances.EVENT_LOCATION,
             CalendarContract.Instances.VISIBLE,
+            CalendarContract.Instances.CALENDAR_ID,
         )
         val scored = ArrayList<Pair<Event, Int>>()
+        val choice = choice(context)
         runCatching {
             context.contentResolver.query(uri, cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
                 while (c.moveToNext()) {
-                    if (c.getInt(7) == 0) continue
+                    if (!choice.shows(c.getLong(8), c.getInt(7) == 1)) continue
                     val title = c.getString(1)?.ifBlank { null } ?: continue
                     val low = title.lowercase()
                     val hits = words.count { low.contains(it) }
@@ -173,12 +279,16 @@ object PhoneCalendar {
             ContentUris.appendId(it, begin - 86_400_000L)
             ContentUris.appendId(it, end + 86_400_000L)
         }.build()
-        val cols = arrayOf(CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.VISIBLE)
+        val cols = arrayOf(
+            CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY,
+            CalendarContract.Instances.VISIBLE, CalendarContract.Instances.CALENDAR_ID,
+        )
         val days = HashSet<LocalDate>()
+        val choice = choice(context)
         runCatching {
             context.contentResolver.query(uri, cols, null, null, null)?.use { c ->
                 while (c.moveToNext()) {
-                    if (c.getInt(3) == 0) continue
+                    if (!choice.shows(c.getLong(4), c.getInt(3) == 1)) continue
                     val allDay = c.getInt(2) == 1
                     val z = if (allDay) ZoneOffset.UTC else zone
                     var d = Instant.ofEpochMilli(c.getLong(0)).atZone(z).toLocalDate()
