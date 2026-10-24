@@ -455,6 +455,52 @@ object PaymentSpotter {
         return bringBack(context, p)
     }
 
+    // ---- "What Daysum read": the last bank-looking notifications and what happened, for fixing misses ----
+
+    data class AlertLog(val app: String, val title: String, val text: String, val outcome: String, val at: Long)
+
+    private val BANK_APP_HINT = Regex(
+        "(?i)(bank|adcb|enbd|emiratesnbd|fab|mashreq|rakbank|dib|cbd|adib|hsbc|citi|hdfc|icici|sbi|axis|kotak|yesbank|idfc|indusind|" +
+            "federal|canara|pnb|baroda|wallet|pay|upi|card)",
+    )
+
+    /** An app whose name suggests money (bank, wallet, pay …) — its notifications are logged even when they aren't payments. */
+    fun bankLikeApp(pkg: String, name: String) = BANK_APP_HINT.containsMatchIn(pkg) || BANK_APP_HINT.containsMatchIn(name)
+
+    private const val MAX_LOG = 30
+    private const val LOG_HOURS = 48L
+
+    private val SECRET = Regex("(?i)\\b(otp|one[- ]time password|verification code|passcode|is your code|pin)\\b")
+
+    fun logAlert(context: Context, pkg: String, app: String, title: String, rawText: String, outcome: String, at: Long) {
+        // Codes are never kept, not even here.
+        val text = if (SECRET.containsMatchIn(rawText) || SECRET.containsMatchIn(title)) "(a code or OTP — not kept)" else rawText
+        synchronized(lock) {
+            val keep = alertLog(context).filterNot { it.at == at && it.text == text.take(300) && it.app == app }
+            val arr = JSONArray()
+            (listOf(AlertLog(app, title, text.take(300), outcome, at)) + keep).take(MAX_LOG).forEach {
+                arr.put(JSONObject().put("app", it.app).put("title", it.title).put("text", it.text).put("outcome", it.outcome).put("at", it.at))
+            }
+            prefs(context).edit().putString("alert_log", arr.toString()).apply()
+        }
+    }
+
+    /** Newest first; kept on the phone only, for 2 days. */
+    fun alertLog(context: Context): List<AlertLog> {
+        val raw = prefs(context).getString("alert_log", null) ?: return emptyList()
+        val since = System.currentTimeMillis() - LOG_HOURS * 3_600_000L
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { arr.getJSONObject(it) }.map {
+                AlertLog(it.optString("app"), it.optString("title"), it.optString("text"), it.optString("outcome"), it.getLong("at"))
+            }.filter { it.at >= since }
+        }.getOrDefault(emptyList())
+    }
+
+    fun clearAlertLog(context: Context) {
+        prefs(context).edit().remove("alert_log").apply()
+    }
+
     /** Puts a removed payment back in the Daybook. True if it was added. */
     suspend fun bringBack(context: Context, p: Pending): Boolean {
         load(context)
@@ -523,7 +569,6 @@ class PaymentListener : NotificationListenerService() {
     private suspend fun handle(n: StatusBarNotification, notify: Boolean, again: Boolean = false): Boolean {
         val context = applicationContext
         if (n.packageName == context.packageName || n.packageName in SKIP_APPS) return false
-        if (n.isOngoing) return false
         if (!PaymentSpotter.on(context)) return false
         val extras = n.notification.extras ?: return false
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -547,7 +592,17 @@ class PaymentListener : NotificationListenerService() {
         val bodies = texts
             .flatMap { BankSms.splitPayments(it) }
             .map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (bodies.isEmpty()) return false
+        val outcomes = ArrayList<String>()
+        val appName = runCatching {
+            context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(n.packageName, 0)).toString()
+        }.getOrDefault(n.packageName)
+        fun log(outcome: String) = PaymentSpotter.logAlert(context, n.packageName, appName, title, texts.joinToString(" | "), outcome, n.postTime)
+        // Media players, downloads, navigation …: ongoing and never a payment.
+        if (n.isOngoing && bodies.none { PaymentSpotter.looksLikePayment(it) }) return false
+        if (bodies.isEmpty()) {
+            if (PaymentSpotter.bankLikeApp(n.packageName, appName)) log("No text Daysum could read in this notification")
+            return false
+        }
         val appCurrency = runCatching { (context as DailyTrackerApp).container.settingsRepository.current().currencyCode }.getOrNull()
         var foundAny = false
         for (body in bodies) {
@@ -568,6 +623,9 @@ class PaymentListener : NotificationListenerService() {
                 // Looked like a payment but couldn't be read: keep it so the user can see it and add it.
                 if (PaymentSpotter.looksLikePayment(body)) {
                     PaymentSpotter.recordSkipped(context, id, title, body, "Daysum couldn't read this message", n.postTime)
+                    outcomes += "Couldn't read the amount"
+                } else {
+                    outcomes += "Not a payment"
                 }
                 continue
             }
@@ -575,13 +633,17 @@ class PaymentListener : NotificationListenerService() {
             val source = if (wallet != null) PaymentSpotter.Source.WALLET else PaymentSpotter.sourceOf(context, n.packageName)
             if (!PaymentSpotter.sourceOn(context, source)) {
                 PaymentSpotter.recordSkipped(context, id, title, body, "\"${source.label}\" is switched off in Settings → Spot bank payments", n.postTime)
+                outcomes += "Skipped — \"${source.label}\" is switched off"
                 continue
             }
             if (again) {
                 // Already in the Daybook (e.g. restored from a backup)? Then there's nothing to bring back.
                 val app = context as? DailyTrackerApp
                 val entity = app?.container?.smsCapture?.toEntity(parsed, id, n.postTime, SmsCapture.SOURCE_SMS)
-                if (entity != null && app.container.repository.hasSimilar(entity, n.postTime)) continue
+                if (entity != null && app.container.repository.hasSimilar(entity, n.postTime)) {
+                    outcomes += "Already in your Daybook"
+                    continue
+                }
             }
             val seenBefore = PaymentSpotter.wasSeen(context, id)
             val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body), again)
@@ -590,11 +652,15 @@ class PaymentListener : NotificationListenerService() {
                 // minutes earlier. Usually right — but show it in Bring back in case it wasn't.
                 if (!seenBefore) {
                     PaymentSpotter.recordSkipped(context, id, title, body, "Taken as the same payment as another alert a few minutes earlier", n.postTime)
+                    outcomes += "Skipped — same amount as another alert minutes earlier"
+                } else {
+                    outcomes += "Already spotted (same alert posted again)"
                 }
                 continue
             }
             foundAny = true
             val currency = appCurrency ?: pending.currency ?: "AED"
+            outcomes += "Spotted ✓ " + PaymentSpotter.amountText(context, pending, currency).drop(1)
             if (PaymentSpotter.autoAddOn(context)) {
                 // "Add automatically": straight into the Daybook, with an "Added · Undo" notification.
                 val txId = PaymentSpotter.addNow(context, pending) ?: continue
@@ -618,6 +684,9 @@ class PaymentListener : NotificationListenerService() {
                     text = listOfNotNull(pending.merchant, PaymentSpotter.detailText(pending).ifBlank { null }).joinToString(" · "),
                 )
             }
+        }
+        if (outcomes.any { it != "Not a payment" } || PaymentSpotter.bankLikeApp(n.packageName, appName)) {
+            log(outcomes.distinct().joinToString("; ").ifEmpty { "Nothing found" })
         }
         return foundAny
     }

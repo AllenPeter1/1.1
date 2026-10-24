@@ -137,7 +137,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, OTHER_CURRENCIES, ADD_CURRENCY, BATTERY, GUIDE }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, PAY_LOG, OTHER_CURRENCIES, ADD_CURRENCY, BATTERY, GUIDE }
 
 @Composable
 fun SettingsScreen() {
@@ -808,6 +808,9 @@ fun SettingsScreen() {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    TextButton(onClick = { dialog = SettingsDialog.PAY_LOG }, contentPadding = PaddingValues(0.dp)) {
+                        Text("Payment missing? See what Daysum read →")
+                    }
                     if (!batteryOk) {
                         TextButton(onClick = { dialog = SettingsDialog.BATTERY }, contentPadding = PaddingValues(0.dp)) {
                             Text("Payments not showing up? Phone tips →")
@@ -825,6 +828,57 @@ fun SettingsScreen() {
                 }) { Text("Turn off", color = MaterialTheme.colorScheme.error) }
             },
         )
+        SettingsDialog.PAY_LOG -> {
+            var logVersion by remember { mutableStateOf(0) }
+            val log = remember(logVersion) { com.allenpeter.dailytracker.data.PaymentSpotter.alertLog(context) }
+            val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("EEE d MMM, h:mm a") }
+            AlertDialog(
+                onDismissRequest = { dialog = SettingsDialog.PAY_OPTIONS },
+                title = { Text("What Daysum read") },
+                text = {
+                    Column(Modifier.heightIn(max = 460.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                        Text(
+                            "Notifications from bank, card and wallet apps in the last 2 days, and what Daysum did with each. " +
+                                "Kept only on this phone. If a payment is missing, take a screenshot of this list and share it with support.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (log.isEmpty()) {
+                            Text(
+                                "Nothing yet. If you got a bank alert after turning this on and it isn't here, Android isn't passing it to Daysum — " +
+                                    "check Notification access and the battery settings for Daysum.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        log.forEach { e ->
+                            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                Text(
+                                    e.app + " · " + java.time.Instant.ofEpochMilli(e.at).atZone(java.time.ZoneId.systemDefault()).format(fmt),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (e.title.isNotBlank()) Text(e.title, style = MaterialTheme.typography.labelLarge)
+                                Text(e.text.ifBlank { "(no text)" }, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text(
+                                    e.outcome,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (e.outcome.startsWith("Spotted")) com.allenpeter.dailytracker.ui.theme.Tracker.colors.income else MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            androidx.compose.material3.HorizontalDivider()
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { dialog = SettingsDialog.PAY_OPTIONS }) { Text("Done") } },
+                dismissButton = {
+                    if (log.isNotEmpty()) TextButton(onClick = {
+                        com.allenpeter.dailytracker.data.PaymentSpotter.clearAlertLog(context)
+                        logVersion++
+                    }) { Text("Clear") }
+                },
+            )
+        }
         SettingsDialog.GUIDE -> androidx.compose.ui.window.Dialog(
             onDismissRequest = { dialog = SettingsDialog.NONE },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
