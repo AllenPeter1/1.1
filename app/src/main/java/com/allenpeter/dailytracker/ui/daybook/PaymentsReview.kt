@@ -128,7 +128,7 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
                     )
                     // Edit the amount, the currency the bank used, or the exchange rate — before adding.
                     val foreignRow = PaymentSpotter.isForeign(p, currency, context)
-                    val rate = remember(p.id, p.currency, fxVersion) {
+                    val rate = remember(p.id, p.currency, fxVersion, currency) {
                         if (foreignRow) com.allenpeter.dailytracker.data.FxStore.rate(context, p.currency!!, currency) else null
                     }
                     Text(
@@ -151,7 +151,7 @@ fun PaymentsReviewCard(items: List<PaymentSpotter.Pending>, currency: String) {
                 }
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    remember(p.id, fxVersion) { PaymentSpotter.amountText(context, p, currency) },
+                    remember(p.id, p.amountCents, p.currency, fxVersion, currency) { PaymentSpotter.amountText(context, p, currency) },
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = if (p.type == TxType.INCOME) c.income else c.expense,
                 )

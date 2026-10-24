@@ -128,6 +128,8 @@ fun DaybookScreen(
     }
     /** Payments spotted earlier but not in the Daybook (ignored or deleted) — offered to bring back. */
     var missed by remember { mutableStateOf<List<com.allenpeter.dailytracker.data.PaymentSpotter.Pending>?>(null) }
+    /** Alerts that looked like payments but weren't offered — with the reason, and "Add anyway". */
+    var skippedAlerts by remember { mutableStateOf<List<com.allenpeter.dailytracker.data.PaymentSpotter.Skipped>>(emptyList()) }
     var scanMessage by remember { mutableStateOf("") }
     val autoAdd = remember(spotterResumes) { com.allenpeter.dailytracker.data.PaymentSpotter.autoAddOn(spottedContext) }
     var checking by remember { mutableStateOf(false) }
@@ -137,7 +139,18 @@ fun DaybookScreen(
         BringBackDialog(
             message = scanMessage,
             payments = list,
+            skipped = skippedAlerts,
             currency = state.currencyCode,
+            onAddAnyway = { sk ->
+                skippedAlerts = skippedAlerts - sk
+                scanScope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        com.allenpeter.dailytracker.data.PaymentSpotter.addAnyway(spottedContext, sk, state.currencyCode)
+                    }
+                    messenger.show(if (ok) "Added to your Daybook" else "Couldn't read the amount — add it with +")
+                }
+                if (list.isEmpty() && skippedAlerts.isEmpty()) missed = null
+            },
             onBringBack = { p ->
                 missed = list - p
                 scanScope.launch {
@@ -146,7 +159,7 @@ fun DaybookScreen(
                     }
                     messenger.show(if (ok) "Added back to your Daybook" else "It's already in your Daybook")
                 }
-                if (list.size == 1) missed = null
+                if (list.size == 1 && skippedAlerts.isEmpty()) missed = null
             },
             onDismiss = { missed = null },
         )
@@ -185,6 +198,9 @@ fun DaybookScreen(
                                 val gone = if (n < 0) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                     com.allenpeter.dailytracker.data.PaymentSpotter.notInDaybook(spottedContext)
                                 }
+                                skippedAlerts = if (n < 0) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.allenpeter.dailytracker.data.PaymentSpotter.skippedNotInDaybook(spottedContext, state.currencyCode)
+                                }
                                 checking = false
                                 if (n > 0) scannedNow = true
                                 val text = when {
@@ -195,7 +211,7 @@ fun DaybookScreen(
                                     n == 1 -> "Found 1 payment — review it below"
                                     else -> "Found $n payments — review them below"
                                 }
-                                if (gone.isNotEmpty()) {
+                                if (gone.isNotEmpty() || skippedAlerts.isNotEmpty()) {
                                     scanMessage = text
                                     missed = gone
                                 } else {
@@ -753,8 +769,10 @@ private fun LegendRow(color: androidx.compose.ui.graphics.Color, label: String, 
 private fun BringBackDialog(
     message: String,
     payments: List<com.allenpeter.dailytracker.data.PaymentSpotter.Pending>,
+    skipped: List<com.allenpeter.dailytracker.data.PaymentSpotter.Skipped>,
     currency: String,
     onBringBack: (com.allenpeter.dailytracker.data.PaymentSpotter.Pending) -> Unit,
+    onAddAnyway: (com.allenpeter.dailytracker.data.PaymentSpotter.Skipped) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -765,14 +783,35 @@ private fun BringBackDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "$message.\n\nThese bank payments were spotted in the last 30 days but aren't in your Daybook — ignored or deleted. Add any of them back:",
+                    "$message." + if (payments.isNotEmpty()) "\n\nThese bank payments were spotted in the last 30 days but aren't in your Daybook — ignored or deleted. Add any of them back:" else "",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 androidx.compose.foundation.lazy.LazyColumn(
-                    Modifier.heightIn(max = 340.dp),
+                    Modifier.heightIn(max = 380.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    if (skipped.isNotEmpty()) {
+                        item(key = "skippedTitle") {
+                            Text("Alerts Daysum skipped", style = MaterialTheme.typography.titleSmall)
+                        }
+                        items(skipped, key = { "s" + it.key }) { sk ->
+                            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(sk.text, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(
+                                        "Why: " + sk.reason + " · " + java.time.Instant.ofEpochMilli(sk.at).atZone(java.time.ZoneId.systemDefault()).format(dayFmt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Tracker.colors.faint,
+                                    )
+                                }
+                                androidx.compose.material3.TextButton(onClick = { onAddAnyway(sk) }) { Text("Add anyway") }
+                            }
+                        }
+                        if (payments.isNotEmpty()) item(key = "removedTitle") {
+                            Text("Ignored or deleted", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+                        }
+                    }
                     items(payments, key = { it.id }) { p ->
                         val income = p.type == com.allenpeter.dailytracker.domain.TxType.INCOME
                         androidx.compose.foundation.layout.Row(

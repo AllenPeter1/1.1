@@ -385,6 +385,76 @@ object PaymentSpotter {
             .sortedByDescending { it.at }
     }
 
+    // ---- Alerts that looked like a payment but weren't offered, with the reason (shown in Bring back) ----
+
+    data class Skipped(val key: String, val title: String, val text: String, val reason: String, val at: Long)
+
+    private const val MAX_SKIPPED = 20
+    private const val SKIPPED_DAYS = 3L
+
+    /** Money words next to an amount — enough to say "this looked like a payment". */
+    private val LOOKS_LIKE_PAYMENT = Regex(
+        "(?i)(aed|inr|rs\\.?|usd|sar|qar|omr|kwd|bhd|eur|gbp|[₹\$€£])\\s?\\d|\\d\\s?(aed|inr|dhs?)\\b",
+    )
+    private val PAYMENT_WORD = Regex(
+        "(?i)\\b(card|a/c|acct|account|debited|credited|paid|spent|purchase|used for|used at|transaction|txn|upi|withdrawn|received|sent)\\b",
+    )
+
+    fun looksLikePayment(text: String) = LOOKS_LIKE_PAYMENT.containsMatchIn(text) && PAYMENT_WORD.containsMatchIn(text)
+
+    fun wasSeen(context: Context, id: String): Boolean = id in seen(context)
+
+    fun skipped(context: Context): List<Skipped> {
+        val raw = prefs(context).getString("skipped", null) ?: return emptyList()
+        val since = System.currentTimeMillis() - SKIPPED_DAYS * 86_400_000L
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { arr.getJSONObject(it) }.map {
+                Skipped(it.getString("key"), it.optString("title"), it.getString("text"), it.getString("reason"), it.getLong("at"))
+            }.filter { it.at >= since }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveSkipped(context: Context, list: List<Skipped>) {
+        val arr = JSONArray()
+        list.take(MAX_SKIPPED).forEach {
+            arr.put(JSONObject().put("key", it.key).put("title", it.title).put("text", it.text).put("reason", it.reason).put("at", it.at))
+        }
+        prefs(context).edit().putString("skipped", arr.toString()).apply()
+    }
+
+    fun recordSkipped(context: Context, key: String, title: String, text: String, reason: String, at: Long) {
+        synchronized(lock) {
+            val list = skipped(context).filterNot { it.key == key }
+            saveSkipped(context, listOf(Skipped(key, title, text.take(400), reason, at)) + list)
+        }
+    }
+
+    fun forgetSkipped(context: Context, key: String) {
+        synchronized(lock) { saveSkipped(context, skipped(context).filterNot { it.key == key }) }
+    }
+
+    /** Skipped alerts that still aren't in the Daybook. */
+    suspend fun skippedNotInDaybook(context: Context, currency: String?): List<Skipped> {
+        val app = context.applicationContext as? DailyTrackerApp ?: return emptyList()
+        return skipped(context).filter { s ->
+            val tx = BankSms.parse(s.text, currency) ?: BankSms.parseWallet(s.title, s.text) ?: return@filter true
+            !app.container.repository.hasSimilar(app.container.smsCapture.toEntity(tx, "skip:" + s.key, s.at, SmsCapture.SOURCE_SMS), s.at)
+        }.sortedByDescending { it.at }
+    }
+
+    /**
+     * "Add anyway": puts a skipped alert in the Daybook. True if added; false if Daysum can't read
+     * an amount from it (then the user adds it by hand).
+     */
+    suspend fun addAnyway(context: Context, s: Skipped, currency: String?): Boolean {
+        val tx = BankSms.parse(s.text, currency) ?: BankSms.parseWallet(s.title, s.text) ?: return false
+        val p = Pending("skip:" + s.key, tx.type, tx.amountCents, tx.currency, tx.merchant, tx.payment, tx.category, s.at)
+        rememberSpotted(context, p)
+        forgetSkipped(context, s.key)
+        return bringBack(context, p)
+    }
+
     /** Puts a removed payment back in the Daybook. True if it was added. */
     suspend fun bringBack(context: Context, p: Pending): Boolean {
         load(context)
@@ -457,7 +527,11 @@ class PaymentListener : NotificationListenerService() {
         if (!PaymentSpotter.on(context)) return false
         val extras = n.notification.extras ?: return false
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
+        // Some bank apps keep the full alert only in the expanded text, some only in the short one,
+        // and a few only in the ticker: read them all (duplicates are dropped below).
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        val shortText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val ticker = n.notification.tickerText?.toString().orEmpty()
         // Several SMS at once: Messages bundles them in one notification. Read every message in it
         // (MessagingStyle), every line of an inbox-style summary, and the latest text.
         val messages = runCatching {
@@ -466,7 +540,11 @@ class PaymentListener : NotificationListenerService() {
         val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }.orEmpty()
         // One notification can list several payments ("2 new completed transaction updates" in PhonePe:
         // "· RAGAPRIYA S has sent ₹1,000 …  · ₹26,000 has been sent to …"): read each one on its own.
-        val bodies = (messages + lines + text)
+        val texts = (messages + lines + bigText + shortText).filter { it.isNotBlank() }
+            .let { t -> if (t.isEmpty()) listOf(ticker) else t }
+            // The short text is usually the start of the long one: keep only the longest version.
+            .let { t -> t.filterNot { a -> t.any { b -> b.length > a.length && b.startsWith(a.trimEnd('…', '.', ' ')) } } }
+        val bodies = texts
             .flatMap { BankSms.splitPayments(it) }
             .map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (bodies.isEmpty()) return false
@@ -479,23 +557,42 @@ class PaymentListener : NotificationListenerService() {
             val bank = BankSms.parse(body, appCurrency)
                 ?: (if (title.isNotBlank() && n.packageName in PaymentSpotter.WALLET_APPS) BankSms.parseUpiApp("$title. $body", appCurrency) else null)
             val wallet = if (bank == null) BankSms.parseWallet(title, body) else null
-            val parsed = bank ?: wallet ?: continue
-            // Only from the sources the user ticked (Bank SMS / Bank app alerts / Wallet payments).
-            val source = if (wallet != null) PaymentSpotter.Source.WALLET else PaymentSpotter.sourceOf(context, n.packageName)
-            if (!PaymentSpotter.sourceOn(context, source)) continue
             // The same alert is often posted again (updated, re-grouped): one id per message per day.
             val day = n.postTime / 86_400_000L
             // Keyed on the message itself (not the title), so the same SMS seen alone and inside a
             // bundled "2 new messages" notification counts once. Wallet alerts keep the title (the shop).
             val key = (if (wallet != null) title.lowercase() + "|" else "") + body.trim()
             val id = "ntf:" + Integer.toHexString("$key|$day".hashCode()) + ":" + body.length
+            val parsed = bank ?: wallet
+            if (parsed == null) {
+                // Looked like a payment but couldn't be read: keep it so the user can see it and add it.
+                if (PaymentSpotter.looksLikePayment(body)) {
+                    PaymentSpotter.recordSkipped(context, id, title, body, "Daysum couldn't read this message", n.postTime)
+                }
+                continue
+            }
+            // Only from the sources the user ticked (Bank SMS / Bank app alerts / Wallet payments).
+            val source = if (wallet != null) PaymentSpotter.Source.WALLET else PaymentSpotter.sourceOf(context, n.packageName)
+            if (!PaymentSpotter.sourceOn(context, source)) {
+                PaymentSpotter.recordSkipped(context, id, title, body, "\"${source.label}\" is switched off in Settings → Spot bank payments", n.postTime)
+                continue
+            }
             if (again) {
                 // Already in the Daybook (e.g. restored from a backup)? Then there's nothing to bring back.
                 val app = context as? DailyTrackerApp
                 val entity = app?.container?.smsCapture?.toEntity(parsed, id, n.postTime, SmsCapture.SOURCE_SMS)
                 if (entity != null && app.container.repository.hasSimilar(entity, n.postTime)) continue
             }
-            val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body), again) ?: continue
+            val seenBefore = PaymentSpotter.wasSeen(context, id)
+            val pending = PaymentSpotter.offer(context, id, parsed, n.postTime, BankSms.cardLast4(body), again)
+            if (pending == null) {
+                // Not seen before and still not offered: taken as the same payment as another alert
+                // minutes earlier. Usually right — but show it in Bring back in case it wasn't.
+                if (!seenBefore) {
+                    PaymentSpotter.recordSkipped(context, id, title, body, "Taken as the same payment as another alert a few minutes earlier", n.postTime)
+                }
+                continue
+            }
             foundAny = true
             val currency = appCurrency ?: pending.currency ?: "AED"
             if (PaymentSpotter.autoAddOn(context)) {
