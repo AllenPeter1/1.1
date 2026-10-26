@@ -1036,4 +1036,22 @@ class ChartScaleTest {
         assertEquals("5th & 19th", RepeatText.monthlyExample(LocalDate.of(2026, 12, 5)))
         assertEquals("Mon & Thu", RepeatText.weeklyExample(LocalDate.of(2026, 10, 26), l))
     }
+
+    @Test fun repeatingTaskLaterDates() {
+        val tue = LocalDate.of(2026, 10, 27)
+        val weekly = RepeatRule(Repeat.WEEKLY)
+        // A weekly task due tomorrow (Tue 27 Oct) also falls on 3, 10, 17, 24 Nov.
+        assertEquals(
+            listOf(LocalDate.of(2026, 11, 3), LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 17), LocalDate.of(2026, 11, 24)),
+            weekly.laterIn(tue, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)),
+        )
+        // The due day itself is never a copy; a window before the due day is empty.
+        assertEquals(emptyList<LocalDate>(), weekly.laterIn(tue, LocalDate.of(2026, 10, 1), tue))
+        assertEquals(listOf(LocalDate.of(2026, 11, 10)), weekly.laterIn(tue, LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 10)))
+        assertEquals(emptyList<LocalDate>(), RepeatRule().laterIn(tue, tue, tue.plusDays(30)))
+        assertTrue(RepeatRule(Repeat.DAILY).isFrequent)
+        assertTrue(RepeatRule.parse("DAYS:1,2,3,4,5").isFrequent)
+        assertFalse(RepeatRule.parse("DAYS:1,5").isFrequent)
+        assertFalse(weekly.isFrequent)
+    }
 }

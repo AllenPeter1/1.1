@@ -297,13 +297,25 @@ fun TasksScreen(
                             modifier = Modifier.padding(start = 4.dp, top = 6.dp).animateItem(),
                         )
                     }
-                    items(tasks, key = { it.id }) { task ->
+                    // A repeating task can show on several days here: the task itself and its later dates.
+                    items(tasks, key = { "${it.id}-${it.epochDay}" }) { task ->
+                        val real = state.real[task.id] ?: task
+                        val copy = RepeatCopies.isCopy(task, state.real)
                         TaskRow(
                             task = task,
                             today = state.today,
-                            onToggle = { toggle(task) },
-                            onEdit = { editing = task },
-                            onDelete = { deleteWithUndo(task) },
+                            onToggle = {
+                                if (copy) {
+                                    messenger.show(
+                                        "This one is for ${Dates.relativeDayLabel(LocalDate.ofEpochDay(task.epochDay!!), state.today)} — tick it off on the day. " +
+                                            "Next due: ${real.epochDay?.let { Dates.relativeDayLabel(LocalDate.ofEpochDay(it), state.today) } ?: "today"}.",
+                                    )
+                                } else {
+                                    toggle(task)
+                                }
+                            },
+                            onEdit = { editing = real },
+                            onDelete = { deleteWithUndo(real) },
                             modifier = Modifier.animateItem(),
                             showDate = false,
                         )

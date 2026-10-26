@@ -31,6 +31,8 @@ data class CalendarUiState(
     val dayTasks: List<TaskEntity> = emptyList(),
     val dayTx: List<TxEntity> = emptyList(),
     val dayTotals: Totals = Totals.ZERO,
+    /** Every task by id — to tell a repeating task's future copy from the task itself. */
+    val real: Map<Long, TaskEntity> = emptyMap(),
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,16 +44,27 @@ class CalendarViewModel(
     private val month = MutableStateFlow(YearMonth.now())
     private val selected = MutableStateFlow(LocalDate.now())
 
+    private val allTasks = repository.allTasks()
+
     private val busy = month.flatMapLatest { m ->
         val range = Dates.monthRange(m)
-        combine(repository.tasksBetween(range), repository.txBetween(range)) { tasks, txs ->
-            (tasks.mapNotNull { it.epochDay } + txs.map { it.epochDay }).toSet().map(LocalDate::ofEpochDay).toSet()
+        combine(repository.tasksBetween(range), repository.txBetween(range), allTasks) { tasks, txs, all ->
+            // Repeating tasks also mark the later days they fall on ("Weekly" → every Tuesday).
+            val from = LocalDate.ofEpochDay(range.first)
+            val to = LocalDate.ofEpochDay(range.last)
+            val repeats = all.flatMap { com.allenpeter.dailytracker.ui.tasks.RepeatCopies.of(it, from, to) }.mapNotNull { it.epochDay }
+            (tasks.mapNotNull { it.epochDay } + txs.map { it.epochDay } + repeats).toSet().map(LocalDate::ofEpochDay).toSet()
         }
     }
 
     private val dayData = selected.flatMapLatest { day ->
         val e = day.toEpochDay()
-        combine(repository.tasksBetween(e..e), repository.txBetween(e..e)) { tasks, txs -> tasks to txs }
+        combine(repository.tasksBetween(e..e), repository.txBetween(e..e), allTasks) { tasks, txs, all ->
+            // Plus repeating tasks that come back on this day (a read-only copy of each).
+            val copies = all.flatMap { com.allenpeter.dailytracker.ui.tasks.RepeatCopies.of(it, day, day, max = 1) }
+                .filter { c -> tasks.none { it.id == c.id } }
+            Triple(tasks + copies, txs, all.associateBy { it.id })
+        }
     }
 
     val state: StateFlow<CalendarUiState> = combine(
@@ -60,7 +73,7 @@ class CalendarViewModel(
         busy,
         dayData,
         settingsRepository.settings,
-    ) { m, sel, busyDays, (tasks, txs), settings ->
+    ) { m, sel, busyDays, (tasks, txs, real), settings ->
         CalendarUiState(
             loading = false,
             currencyCode = settings.currencyCode,
@@ -70,6 +83,7 @@ class CalendarViewModel(
             busyDays = busyDays,
             dayTasks = tasks,
             dayTx = txs,
+            real = real,
             dayTotals = Totals.of(txs.filter { it.currency == null && it.category != "Transfer" }, { TxType.fromName(it.type) }, { it.amountCents }),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarUiState())

@@ -39,10 +39,15 @@ data class HomeUiState(
     val list: String? = null,
     /** For the bell: overdue tasks first, then today's reminders still to come or just missed. */
     val alerts: List<TaskAlert> = emptyList(),
+    /** Every task by id — to tell a repeating task's future copy (Upcoming) from the task itself. */
+    val real: Map<Long, TaskEntity> = emptyMap(),
 )
 
 /** One line in the bell / island: an overdue task or a reminder set for today. */
 data class TaskAlert(val task: TaskEntity, val overdue: Boolean)
+
+/** How far ahead Upcoming lists the later dates of repeating tasks. */
+private const val UPCOMING_DAYS = 14L
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TasksViewModel(
@@ -91,7 +96,15 @@ class TasksViewModel(
         val selectedList = chosenList?.takeIf { it in lists }
         val all = if (selectedList == null) everything else everything.filter { it.listName == selectedList }
         val todayList = all.filter(::inToday)
-        val upcoming = all.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
+        val upcomingReal = all.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
+        // Weekly / monthly / yearly tasks also show their next dates in the coming two weeks
+        // ("Internal CCB Meeting" tomorrow, then again Tue 3 Nov). Daily ones would fill the list,
+        // so they show once.
+        val horizon = day.plusDays(UPCOMING_DAYS)
+        val copies = all.filter { !it.done && it.epochDay != null }
+            .filterNot { com.allenpeter.dailytracker.domain.RepeatRule.parse(it.repeatRule).isFrequent }
+            .flatMap { RepeatCopies.of(it, day.plusDays(1), horizon, max = 4) }
+        val upcoming = (upcomingReal + copies).sortedWith(compareBy<TaskEntity> { it.epochDay ?: Long.MAX_VALUE }.thenBy { it.remindAt ?: Long.MAX_VALUE })
         val done = all.filter { it.done }.sortedByDescending { it.epochDay ?: Long.MIN_VALUE }
         val dueToday = everything.filter { it.epochDay == e }
         val doneToday = dueToday.count { it.done }
@@ -119,9 +132,10 @@ class TasksViewModel(
             lists = lists,
             list = selectedList,
             alerts = alertsFor(everything, day),
+            real = everything.associateBy { it.id },
             counts = mapOf(
                 TaskTab.TODAY to todayList.count { !it.done },
-                TaskTab.UPCOMING to upcoming.size,
+                TaskTab.UPCOMING to upcomingReal.size,
                 TaskTab.DONE to done.size,
             ),
         )

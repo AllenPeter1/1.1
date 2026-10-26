@@ -198,13 +198,26 @@ fun CalendarScreen(
             }
         }
         items(state.dayTasks, key = { "t" + it.id }) { task ->
+            // A repeating task's later date shows as a copy: edit/delete change the real task,
+            // and it can be ticked off once that day comes.
+            val real = state.real[task.id] ?: task
+            val copy = com.allenpeter.dailytracker.ui.tasks.RepeatCopies.isCopy(task, state.real)
             TaskRow(
                 task = task,
                 today = state.today,
                 showDate = false,
-                onToggle = { vm.toggle(task) },
-                onEdit = { editing = task },
-                onDelete = { deleteWithUndo(task) },
+                onToggle = {
+                    if (copy) {
+                        messenger.show(
+                            "This repeat is for ${com.allenpeter.dailytracker.domain.Dates.relativeDayLabel(state.selected, state.today)} — tick it off on the day. " +
+                                "Next due: ${real.epochDay?.let { com.allenpeter.dailytracker.domain.Dates.relativeDayLabel(LocalDate.ofEpochDay(it), state.today) } ?: "today"}.",
+                        )
+                    } else {
+                        vm.toggle(task)
+                    }
+                },
+                onEdit = { editing = real },
+                onDelete = { deleteWithUndo(real) },
                 modifier = Modifier.animateItem(),
             )
         }

@@ -128,6 +128,24 @@ data class RepeatRule(
         return null
     }
 
+    /**
+     * Later dates of a repeating task that's now due on [due], within [from]..[to] — the due day
+     * itself left out (it's the real task). For the Calendar and Upcoming. At most [max] dates.
+     */
+    fun laterIn(due: LocalDate, from: LocalDate, to: LocalDate, max: Int = 62): List<LocalDate> {
+        if (!repeats) return emptyList()
+        val out = ArrayList<LocalDate>()
+        var d = nextAfter(due, due)
+        while (d != null && !d.isAfter(to) && out.size < max) {
+            if (!d.isBefore(from)) out += d
+            d = nextAfter(due, d)
+        }
+        return out
+    }
+
+    /** Comes back most days (daily, weekdays, 5+ chosen days) — too many to list one by one in Upcoming. */
+    val isFrequent: Boolean get() = base == Repeat.DAILY || base == Repeat.WEEKDAYS || days.size >= 5
+
     /** The next [count] dates from [start] (start included if it matches), for the preview line. */
     fun upcoming(start: LocalDate, count: Int): List<LocalDate> {
         if (!repeats) return emptyList()
