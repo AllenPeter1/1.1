@@ -131,12 +131,12 @@ fun TaskRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val day = task.epochDay?.let(LocalDate::ofEpochDay)
-                val repeat = Repeat.fromName(task.repeatRule)
+                val repeat = com.allenpeter.dailytracker.domain.RepeatRule.parse(task.repeatRule)
                 val remind = task.remindAt
                 val steps = Checklist.progress(task.checklist)
                 val list = task.listName
                 val hasNotes = !task.notes.isNullOrBlank()
-                val hasMeta = (showDate && day != null) || remind != null || repeat != Repeat.NONE ||
+                val hasMeta = (showDate && day != null) || remind != null || repeat.repeats ||
                     steps != null || list != null || hasNotes
                 if (hasMeta && !task.done) {
                     Spacer(Modifier.height(6.dp))
@@ -158,8 +158,8 @@ fun TaskRow(
                                 icon = Icons.Rounded.NotificationsActive,
                             )
                         }
-                        if (repeat != Repeat.NONE) {
-                            Chip(repeat.adjective, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Repeat)
+                        if (repeat.repeats) {
+                            Chip(repeat.chip, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Repeat)
                         }
                         if (steps != null) {
                             Chip(steps, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Checklist)

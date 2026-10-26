@@ -337,8 +337,8 @@ class TrackerRepository(
      * (reminder included), and the returned date says where it went.
      */
     suspend fun toggleTask(task: TaskEntity, today: LocalDate = LocalDate.now()): LocalDate? {
-        val repeat = Repeat.fromName(task.repeatRule)
-        if (!task.done && repeat != Repeat.NONE) {
+        val repeat = com.allenpeter.dailytracker.domain.RepeatRule.parse(task.repeatRule)
+        if (!task.done && repeat.repeats) {
             val start = task.epochDay?.let(LocalDate::ofEpochDay) ?: today
             val after = if (start.isAfter(today)) start else today
             val next = repeat.nextAfter(start, after) ?: return null

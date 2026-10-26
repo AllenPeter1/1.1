@@ -109,7 +109,9 @@ fun TaskSheet(
     var remindMinutes by rememberSaveable(key) {
         mutableStateOf(initial?.remindAt?.let { ReminderTimes.fromMillis(it).toLocalTime() }?.let { it.hour * 60 + it.minute })
     }
-    var repeat by rememberSaveable(key) { mutableStateOf(Repeat.fromName(initial?.repeatRule)) }
+    // Kept as its stored text ("WEEKLY", "DAYS:1,5", "DATES:20,26") so it survives rotation.
+    var repeatRaw by rememberSaveable(key) { mutableStateOf(com.allenpeter.dailytracker.domain.RepeatRule.parse(initial?.repeatRule).encode()) }
+    val repeat = com.allenpeter.dailytracker.domain.RepeatRule.parse(repeatRaw)
     var important by rememberSaveable(key) { mutableStateOf(initial?.important ?: false) }
     var notes by rememberSaveable(key) { mutableStateOf(initial?.notes ?: "") }
     /** Checklist kept encoded (one String) so it survives rotation. */
@@ -142,7 +144,9 @@ fun TaskSheet(
         if (text.isBlank()) return
         haptic.success()
         val minutes = remindMinutes
-        val day = epochDay ?: if (minutes != null) today.toEpochDay() else null
+        // "Every Mon & Fri" set on a Wednesday starts on the next chosen day.
+        val day = (epochDay ?: if (minutes != null || repeat.repeats) today.toEpochDay() else null)
+            ?.let { repeat.firstOnOrAfter(LocalDate.ofEpochDay(it)).toEpochDay() }
         val remindAt = if (minutes != null && day != null) {
             ReminderTimes.toMillis(LocalDate.ofEpochDay(day).atTime(minutes / 60, minutes % 60))
         } else {
@@ -154,7 +158,7 @@ fun TaskSheet(
                 text = text.trim(),
                 epochDay = day,
                 remindAt = remindAt,
-                repeatRule = repeat.name,
+                repeatRule = repeat.encode(),
                 important = important,
                 notes = notes.trim().ifBlank { null },
                 checklist = Checklist.encode(
@@ -231,8 +235,8 @@ fun TaskSheet(
                     }
                 }
                 OptionChip(
-                    if (repeat == Repeat.NONE) "Repeat" else repeat.label,
-                    repeat != Repeat.NONE,
+                    if (!repeat.repeats) "Repeat" else repeat.label,
+                    repeat.repeats,
                     icon = Icons.Rounded.Repeat,
                 ) { picker = SheetPicker.REPEAT }
                 OptionChip(
@@ -330,7 +334,7 @@ fun TaskSheet(
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            if (repeat != Repeat.NONE) {
+            if (repeat.repeats) {
                 Text(
                     "When you tick it off, it moves to the next date instead of disappearing.",
                     style = MaterialTheme.typography.bodySmall,
@@ -405,15 +409,13 @@ fun TaskSheet(
                 null
             },
         )
-        SheetPicker.REPEAT -> ChoiceDialog(
-            title = "Repeat",
-            options = Repeat.entries.toList(),
-            selected = repeat,
-            label = { it.label },
+        SheetPicker.REPEAT -> RepeatDialog(
+            current = repeat,
+            start = epochDay?.let(LocalDate::ofEpochDay) ?: today,
             onDismiss = { picker = SheetPicker.NONE },
             onPick = {
-                repeat = it
-                if (it != Repeat.NONE && epochDay == null) epochDay = today.toEpochDay()
+                repeatRaw = it.encode()
+                if (it.repeats && epochDay == null) epochDay = today.toEpochDay()
                 picker = SheetPicker.NONE
             },
         )

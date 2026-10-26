@@ -165,7 +165,7 @@ class BackupManager(
                         done = o.optBoolean("done", false),
                         createdAt = o.optLong("createdAt", 0L),
                         remindAt = if (o.isNull("remindAt")) null else o.optLong("remindAt"),
-                        repeatRule = Repeat.fromName(o.optString("repeat")).name,
+                        repeatRule = com.allenpeter.dailytracker.domain.RepeatRule.parse(o.optString("repeat")).encode(),
                         important = o.optBoolean("important", false),
                         notes = o.optStringOrNull("notes"),
                         checklist = o.optStringOrNull("checklist"),

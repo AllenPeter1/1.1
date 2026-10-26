@@ -982,4 +982,58 @@ class ChartScaleTest {
         assertTrue(SmartInput.parse("call bank on saturday", tue, java.time.LocalTime.NOON) is SmartResult.AddTask)
         assertEquals(sat.plusWeeks(1), (SmartInput.parse("pay rent 3000 on saturday at 10am", tue, java.time.LocalTime.NOON) as SmartResult.AddTask).day)
     }
+
+    // ---- Repeat on chosen days / dates ----
+
+    @Test fun repeatOnChosenDaysAndDates() {
+        val mon = LocalDate.of(2026, 10, 26)
+        val monFri = RepeatRule.parse("DAYS:1,5")
+        assertEquals("DAYS:1,5", monFri.encode())
+        assertEquals("Every Mon, Fri", monFri.label)
+        assertEquals(
+            listOf(mon, LocalDate.of(2026, 10, 30), LocalDate.of(2026, 11, 2), LocalDate.of(2026, 11, 6)),
+            monFri.upcoming(mon, 4),
+        )
+        // Ticked on Monday → Friday; ticked late on Wednesday → Friday too.
+        assertEquals(LocalDate.of(2026, 10, 30), monFri.nextAfter(mon, mon))
+        assertEquals(LocalDate.of(2026, 10, 30), monFri.nextAfter(mon, LocalDate.of(2026, 10, 28)))
+        // Set on a Wednesday: starts on the next chosen day.
+        assertEquals(LocalDate.of(2026, 10, 30), monFri.firstOnOrAfter(LocalDate.of(2026, 10, 28)))
+
+        val d2026 = RepeatRule.parse("DATES:20,26")
+        assertEquals("Every month on the 20th, 26th", d2026.label)
+        assertEquals(
+            listOf(mon, LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 26), LocalDate.of(2026, 12, 20)),
+            d2026.upcoming(mon, 4),
+        )
+        // The 31st falls on the last day of shorter months, then back to the 31st.
+        val eom = RepeatRule.parse("DATES:31")
+        assertEquals(LocalDate.of(2026, 11, 30), eom.nextAfter(LocalDate.of(2026, 10, 31), LocalDate.of(2026, 10, 31)))
+        assertEquals(LocalDate.of(2026, 12, 31), eom.nextAfter(LocalDate.of(2026, 10, 31), LocalDate.of(2026, 11, 30)))
+        assertEquals(LocalDate.of(2027, 2, 28), eom.nextAfter(LocalDate.of(2026, 10, 31), LocalDate.of(2027, 1, 31)))
+
+        // Old rules still read the same; nonsense reads as "Never".
+        assertEquals(RepeatRule(Repeat.WEEKLY), RepeatRule.parse("WEEKLY"))
+        assertEquals("WEEKLY", RepeatRule.parse("WEEKLY").encode())
+        assertFalse(RepeatRule.parse("DAYS:").repeats)
+        assertFalse(RepeatRule.parse("rubbish").repeats)
+        assertEquals("1st 2nd 3rd 4th 11th 12th 13th 21st 22nd 31st",
+            listOf(1, 2, 3, 4, 11, 12, 13, 21, 22, 31).joinToString(" ") { RepeatRule.ordinal(it) })
+    }
+
+    @Test fun repeatTipsUseTheTaskDate() {
+        val l = Locale.ENGLISH
+        val sun = LocalDate.of(2026, 11, 29)
+        assertEquals("Shows once, on Sun 29 Nov — ticking it off finishes it.", RepeatText.never(sun, l))
+        assertEquals("Every day from Sun 29 Nov. Tick it off and it moves to Mon 30 Nov.", RepeatText.daily(sun, l))
+        assertEquals("Every Sunday from 29 Nov. Tick more days to add them — e.g. Wed & Sun.", RepeatText.weekly(sun, l))
+        assertEquals(
+            "On the 29th every month, from 29 Nov. Tick more dates to add them — e.g. 15th & 29th. In shorter months it falls on the last day.",
+            RepeatText.monthly(sun, l),
+        )
+        assertEquals("Every year on 29 Nov — next one 29 Nov 2027. Good for birthdays and renewals.", RepeatText.yearly(sun, l))
+        // Early in the month the second example date is two weeks later.
+        assertEquals("5th & 19th", RepeatText.monthlyExample(LocalDate.of(2026, 12, 5)))
+        assertEquals("Mon & Thu", RepeatText.weeklyExample(LocalDate.of(2026, 10, 26), l))
+    }
 }
