@@ -42,11 +42,7 @@ fun DoneRow(
     val zone = ZoneId.systemDefault()
     val created = if (task.createdAt > 0) Instant.ofEpochMilli(task.createdAt).atZone(zone) else null
     val doneAt = task.doneAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
-    // Ticked before Daysum kept the time: just "Done".
-    val doneLabel = doneAt?.let {
-        "Done " + Dates.shortBadge(it.toLocalDate(), today).replaceFirstChar { c -> c.lowercase() } +
-            " · " + ReminderTimes.timeLabel(it.toLocalTime(), is24)
-    } ?: "Done"
+    val doneLabel = doneLabelOf(task, today, is24)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (created == null || !showAdded) {
             // Keep the cards lined up under the date shown above.
@@ -101,4 +97,13 @@ fun firstOfAddedDay(tasks: List<TaskEntity>): Set<Long> {
         last = day
     }
     return out
+}
+
+/** "Done 4:30 pm" today, "Done yesterday, 6:15 pm", "Done 25 Oct, 3:05 pm"; just "Done" if the time isn't known. */
+fun doneLabelOf(task: TaskEntity, today: LocalDate, is24: Boolean): String {
+    val at = task.doneAt?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()) } ?: return "Done"
+    val time = ReminderTimes.timeLabel(at.toLocalTime(), is24)
+    val day = at.toLocalDate()
+    return if (day == today) "Done $time"
+    else "Done " + Dates.shortBadge(day, today).replaceFirstChar { it.lowercase() } + ", " + time
 }

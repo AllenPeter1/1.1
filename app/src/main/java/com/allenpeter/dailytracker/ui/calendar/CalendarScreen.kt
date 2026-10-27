@@ -495,7 +495,6 @@ private fun CalendarTaskRow(
         onDelete = { onDelete(real) },
         countdown = com.allenpeter.dailytracker.domain.Countdown.late(task.remindAt, task.epochDay, task.done, now)
             ?: com.allenpeter.dailytracker.domain.Countdown.of(task.remindAt, task.epochDay, task.done, now),
-        doneInfo = if (task.done) com.allenpeter.dailytracker.domain.DoneInfo.of(task.createdAt, task.doneAt, task.remindAt, task.epochDay, now) else null,
     )
 }
 

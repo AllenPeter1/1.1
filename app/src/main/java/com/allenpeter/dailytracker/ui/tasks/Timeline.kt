@@ -82,6 +82,8 @@ fun LazyListScope.timelineItems(
     onDelete: (TaskEntity) -> Unit,
     nowMillis: Long = System.currentTimeMillis(),
     doneOpen: Boolean = false,
+    /** Task tracking: done rows show "Done 4:30 pm". */
+    tracking: Boolean = false,
     onToggleDone: () -> Unit = {},
 ) {
     val zone = ZoneId.systemDefault()
@@ -256,17 +258,19 @@ fun LazyListScope.timelineItems(
             }
         }
         if (doneOpen) {
-            val firsts = firstOfAddedDay(done)
+            // Home keeps these short: done time and tag. The Done tab has the full details.
             done.forEach { t ->
                 item(key = "tl-d${t.id}") {
-                    DoneRow(
+                    TaskRow(
                         task = t,
                         today = today,
                         onToggle = { onToggle(t) },
                         onEdit = { onEdit(t) },
                         onDelete = { onDelete(t) },
                         modifier = Modifier.animateItem(),
-                        showAdded = t.id in firsts,
+                        showDate = false,
+                        compactDone = true,
+                        doneLabel = if (tracking) doneLabelOf(t, today, is24) else null,
                     )
                 }
             }

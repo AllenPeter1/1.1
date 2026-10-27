@@ -147,33 +147,16 @@ internal fun LiveHeroCard(state: HomeUiState, nowMillis: Long, onOpenDaybook: ()
             }
             .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp),
     ) {
-        val pager = rememberPagerState { 2 }
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(112.dp)) { page ->
-            if (page == 0) TasksPage(state, nowMillis, k, allDone, pulse) else WeekPage(state)
-        }
-        // Page dots: swipe for "This month".
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
-            repeat(2) { i ->
-                val on = pager.currentPage == i
-                Box(
-                    Modifier
-                        .padding(horizontal = 3.dp)
-                        .height(6.dp)
-                        .width(if (on) 16.dp else 6.dp)
-                        .clip(CircleShape)
-                        .background(c.onHero.copy(alpha = if (on) 1f else 0.4f)),
-                )
-            }
-        }
+        // One page only: the week graph was taken out to keep Home calm.
+        TasksPage(state, nowMillis, k, allDone, pulse)
         HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.onHero.copy(alpha = 0.2f))
 
         // Spent today, counting up, with the week beside it.
         Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Open Daybook", onClick = onOpenDaybook)) {
+            // As before: "Spent today" on the left, the amount on the right.
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Spent today", style = MaterialTheme.typography.labelLarge, color = c.onHeroMuted)
-                    Text(Money.format((state.spentToday * k).toLong(), state.currencyCode), style = NumberStyles.amountLarge, color = c.onHero)
-                }
+                Text("Spent today", style = MaterialTheme.typography.titleMedium, color = c.onHero, modifier = Modifier.weight(1f))
+                Text(Money.format((state.spentToday * k).toLong(), state.currencyCode), style = NumberStyles.amountLarge, color = c.onHero, maxLines = 1)
             }
             val b = state.budget
             if (b != null) {
@@ -223,6 +206,20 @@ private fun TasksPage(state: HomeUiState, nowMillis: Long, k: Float, allDone: Bo
                 style = MaterialTheme.typography.headlineSmall,
                 color = c.onHero,
             )
+            // The motivation line always shows (except when all is done, which has its own message).
+            if (!allDone) {
+                Text(
+                    when {
+                        state.overdue > 0 -> "${state.overdue} overdue — worth a look"
+                        state.message.isNotBlank() -> state.message
+                        total == 0 -> "Plan your day with a task or two."
+                        else -> "Keep going — one at a time."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.onHeroMuted,
+                    maxLines = 2,
+                )
+            }
             Spacer(Modifier.height(6.dp))
             when {
                 allDone -> Text(
@@ -255,16 +252,7 @@ private fun TasksPage(state: HomeUiState, nowMillis: Long, k: Float, allDone: Bo
                         )
                     }
                 }
-                else -> Text(
-                    when {
-                        state.overdue > 0 -> "${state.overdue} overdue — worth a look"
-                        state.message.isNotBlank() -> state.message
-                        else -> "Plan your day with a task or two."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.onHeroMuted,
-                    maxLines = 2,
-                )
+                else -> {}
             }
         }
         Spacer(Modifier.width(12.dp))

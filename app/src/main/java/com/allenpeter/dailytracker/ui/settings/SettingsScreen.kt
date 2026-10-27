@@ -365,6 +365,21 @@ fun SettingsScreen() {
         }
 
         // ---- Reminders ----
+        GroupTitle("Tasks")
+        SettingsCard(padded = false) {
+            // Off by default: done tasks stay simple. On: when each was added, completed and how long it took.
+            remember { com.allenpeter.dailytracker.ui.tasks.ViewPrefs.load(context) }
+            val tracking = com.allenpeter.dailytracker.ui.tasks.ViewPrefs.tracking
+            SwitchRow(
+                Icons.Rounded.Schedule,
+                "Task tracking",
+                if (tracking) "On — done tasks show when they were added, completed and how long it took"
+                else "Off — done tasks stay simple",
+                checked = tracking,
+                onCheckedChange = { com.allenpeter.dailytracker.ui.tasks.ViewPrefs.setTracking(context, it) },
+            )
+        }
+
         GroupTitle("Reminders")
         SettingsCard(padded = false) {
             if (!notificationsOn) {

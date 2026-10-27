@@ -184,7 +184,12 @@ fun TasksScreen(
     var doneOpen by rememberSaveable { mutableStateOf(false) }
     val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
     val todayEvents by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.today, calendar)
-    val showTimeline = state.tab == TaskTab.TODAY
+    // Today as a plain list (default) or a timeline; and whether done tasks show tracking details.
+    val prefsCtx = androidx.compose.ui.platform.LocalContext.current
+    remember { ViewPrefs.load(prefsCtx) }
+    val todayAsList = ViewPrefs.todayAsList
+    val tracking = ViewPrefs.tracking
+    val showTimeline = state.tab == TaskTab.TODAY && !todayAsList
     // A clock for the countdowns ("in 14 min"): moves every 30 seconds while the screen is open.
     val nowMillis by androidx.compose.runtime.produceState(System.currentTimeMillis()) {
         while (true) {
@@ -245,6 +250,11 @@ fun TasksScreen(
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        if (state.tab == TaskTab.TODAY) {
+            item(key = "viewSwitch") {
+                TodayViewSwitch(asList = todayAsList) { ViewPrefs.setTodayAsList(prefsCtx, it) }
+            }
+        }
         if (showTimeline && !calendar.allowed && !calendar.dismissed) {
             item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
         }
@@ -272,6 +282,7 @@ fun TasksScreen(
                 onDelete = { deleteWithUndo(it) },
                 doneOpen = doneOpen,
                 onToggleDone = { doneOpen = !doneOpen },
+                tracking = tracking,
             )
         } else if (!state.loading && state.tasks.isEmpty()) {
             item(key = "empty") {
@@ -332,18 +343,47 @@ fun TasksScreen(
                     }
                 }
             } else if (state.tab == TaskTab.DONE) {
-                // Done: a simple list, newest first. The added date shows once per run of the same day.
-                val firsts = firstOfAddedDay(state.tasks)
-                items(state.tasks, key = { it.id }) { task ->
-                    DoneRow(
-                        task = task,
-                        today = state.today,
-                        onToggle = { toggle(task) },
-                        onEdit = { editing = task },
-                        onDelete = { deleteWithUndo(task) },
-                        modifier = Modifier.animateItem(),
-                        showAdded = task.id in firsts,
-                    )
+                if (tracking) {
+                    // Task tracking on: added date on the left, completed time and how long it took on the card.
+                    val firsts = firstOfAddedDay(state.tasks)
+                    items(state.tasks, key = { it.id }) { task ->
+                        DoneRow(
+                            task = task,
+                            today = state.today,
+                            onToggle = { toggle(task) },
+                            onEdit = { editing = task },
+                            onDelete = { deleteWithUndo(task) },
+                            modifier = Modifier.animateItem(),
+                            showAdded = task.id in firsts,
+                        )
+                    }
+                } else {
+                    // Simple, like Upcoming: grouped by the day each task was finished.
+                    val zone = java.time.ZoneId.systemDefault()
+                    state.tasks.groupBy { t ->
+                        (t.doneAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                            ?: t.epochDay?.let(LocalDate::ofEpochDay))
+                    }.forEach { (day, tasks) ->
+                        item(key = "done-$day") {
+                            Text(
+                                day?.let { Dates.relativeDayLabel(it, state.today) } ?: "Earlier",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp, top = 6.dp).animateItem(),
+                            )
+                        }
+                        items(tasks, key = { it.id }) { task ->
+                            TaskRow(
+                                task = task,
+                                today = state.today,
+                                onToggle = { toggle(task) },
+                                onEdit = { editing = task },
+                                onDelete = { deleteWithUndo(task) },
+                                modifier = Modifier.animateItem(),
+                                showDate = false,
+                            )
+                        }
+                    }
                 }
             } else {
                 items(state.tasks, key = { it.id }) { task ->
@@ -354,8 +394,10 @@ fun TasksScreen(
                         onEdit = { editing = task },
                         onDelete = { deleteWithUndo(task) },
                         modifier = Modifier.animateItem(),
-                        countdown = if (state.tab == TaskTab.DONE) null else countdownOf(task),
+                        countdown = if (state.tab == TaskTab.DONE || task.done) null else countdownOf(task),
                         fillCard = state.tab == TaskTab.TODAY && task.id == nextTimedId,
+                        compactDone = true,
+                        doneLabel = if (task.done && tracking) doneLabelOf(task, state.today, is24) else null,
                     )
                 }
             }
