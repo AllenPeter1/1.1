@@ -129,7 +129,7 @@ fun TasksScreen(
     fun toggle(task: TaskEntity) {
         val repeating = com.allenpeter.dailytracker.domain.RepeatRule.parse(task.repeatRule).repeats
         vm.toggle(task) { next ->
-            messenger.show("Nice! Next one: ${Dates.relativeDayLabel(next, state.today)}", "Undo") { vm.save(task) }
+            messenger.show("Done for today. Next one: ${Dates.relativeDayLabel(next, state.today)}", "Undo") { vm.undoRepeat(task) }
         }
         // Ticked by mistake? One tap puts it back.
         if (!task.done && !repeating) messenger.show("Done: ${task.text}", "Undo") { vm.save(task) }

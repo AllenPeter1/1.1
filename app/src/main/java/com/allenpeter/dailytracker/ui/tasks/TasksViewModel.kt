@@ -147,8 +147,8 @@ class TasksViewModel(
         val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
         val open = tasks.filter { !it.done }
         val overdue = open.filter { it.epochDay != null && it.epochDay < e }.sortedBy { it.epochDay }
-        // Reminders from today up to a week ahead, so a reminder shows in the bell as soon as it's set.
-        val weekEnd = day.plusDays(8).atStartOfDay(zone).toInstant().toEpochMilli()
+        // Reminders for today and tomorrow — "Needs your attention" is about now, not next week.
+        val weekEnd = day.plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
         val reminders = open.filter { t -> t !in overdue && t.remindAt != null && t.remindAt in start until weekEnd }
             .sortedBy { it.remindAt }
         return overdue.map { TaskAlert(it, overdue = true) } + reminders.map { TaskAlert(it, overdue = false) }
@@ -178,6 +178,10 @@ class TasksViewModel(
     /** [onMoved] gets the next date when a repeating task rolls forward. */
     fun toggle(task: TaskEntity, onMoved: (LocalDate) -> Unit = {}) {
         viewModelScope.launch { repository.toggleTask(task)?.let(onMoved) }
+    }
+
+    fun undoRepeat(task: TaskEntity) {
+        viewModelScope.launch { repository.undoRepeatTick(task) }
     }
 
     fun save(task: TaskEntity) {

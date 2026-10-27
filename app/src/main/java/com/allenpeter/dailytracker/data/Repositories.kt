@@ -342,6 +342,13 @@ class TrackerRepository(
             val start = task.epochDay?.let(LocalDate::ofEpochDay) ?: today
             val after = if (start.isAfter(today)) start else today
             val next = repeat.nextAfter(start, after) ?: return null
+            // Keep a finished record for the day it was done, so Today still shows it ticked
+            // ("1 of 6 done") and it lands in Done — then move the task itself to its next date.
+            val doneDay = if (start.isAfter(today)) start else today
+            val record = tasks.insert(
+                task.copy(id = 0, epochDay = doneDay.toEpochDay(), done = true, remindAt = null, repeatRule = Repeat.NONE.name),
+            )
+            lastRepeatRecord[task.id] = record
             updateTask(
                 task.copy(
                     epochDay = next.toEpochDay(),
@@ -354,6 +361,15 @@ class TrackerRepository(
         updateTask(task.copy(done = !task.done))
         if (!task.done) runCatching { hooks.onTaskActivity() }
         return null
+    }
+
+    /** The finished record made by the last tick of each repeating task, for Undo. */
+    private val lastRepeatRecord = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+
+    /** Undo for a ticked repeating task: back to its old date, and its "done" record removed. */
+    suspend fun undoRepeatTick(original: TaskEntity) {
+        updateTask(original)
+        lastRepeatRecord.remove(original.id)?.let { id -> tasks.getById(id)?.let { tasks.delete(it) } }
     }
 
     suspend fun clearReminder(taskId: Long) {
