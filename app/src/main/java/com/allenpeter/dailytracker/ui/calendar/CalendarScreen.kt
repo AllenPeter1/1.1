@@ -1,5 +1,6 @@
 package com.allenpeter.dailytracker.ui.calendar
 
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -286,14 +287,23 @@ private fun MonthHeader(
         .replaceFirstChar { it.titlecase(Locale.getDefault()) }
     val title = if (month.year == LocalDate.now().year) name else "$name ${month.year}"
     Row(verticalAlignment = Alignment.CenterVertically) {
+        // Always one line: long names ("September 2027") shrink a little instead of breaking.
+        var scale by remember(title) { mutableStateOf(1f) }
+        val base = MaterialTheme.typography.headlineMedium
         Text(
             title,
-            style = MaterialTheme.typography.headlineMedium,
+            style = base.copy(
+                fontSize = if (base.fontSize.isSpecified) base.fontSize * scale else base.fontSize,
+                lineHeight = if (base.lineHeight.isSpecified) base.lineHeight * scale else base.lineHeight,
+            ),
+            maxLines = 1,
+            softWrap = false,
+            onTextLayout = { r -> if (r.hasVisualOverflow && scale > 0.6f) scale *= 0.9f },
             modifier = Modifier.weight(1f).semantics { heading() },
         )
-        if (showToday) TextButton(onClick = onToday) { Text("Today") }
-        IconButton(onClick = onPrev) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = if (monthOpen) "Previous month" else "Previous week") }
-        IconButton(onClick = onNext) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = if (monthOpen) "Next month" else "Next week") }
+        if (showToday) TextButton(onClick = onToday, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("Today") }
+        IconButton(onClick = onPrev, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = if (monthOpen) "Previous month" else "Previous week") }
+        IconButton(onClick = onNext, modifier = Modifier.size(40.dp)) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = if (monthOpen) "Next month" else "Next week") }
         Row(
             Modifier
                 .clip(RoundedCornerShape(10.dp))
@@ -313,72 +323,104 @@ private fun MonthHeader(
     }
 }
 
-/** One week in a card: day letter, date, and a dot when something is still to do. Swipe for other weeks. */
+/**
+ * One week in a card: day letter, date, and a dot when something is still to do. It slides
+ * smoothly from week to week (a pager that follows the finger and snaps), and slides by itself
+ * when the arrows or "Today" change the week. Landing on a week selects the same weekday there.
+ */
 @Composable
 private fun WeekStrip(
     selected: LocalDate,
     today: LocalDate,
     busy: Set<LocalDate>,
     onSelect: (LocalDate) -> Unit,
-    onSwipe: (forward: Boolean) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onSwipe: (forward: Boolean) -> Unit = {},
 ) {
     val first = remember { Dates.firstDayOfWeek() }
-    val start = selected.with(java.time.temporal.TemporalAdjusters.previousOrSame(first))
-    val days = (0L until 7L).map { start.plusDays(it) }
+    val anchor = remember(first) { today.with(java.time.temporal.TemporalAdjusters.previousOrSame(first)) }
+    val center = 1_000
+    fun weekStart(page: Int): LocalDate = anchor.plusWeeks((page - center).toLong())
+    fun pageOf(d: LocalDate): Int =
+        center + java.time.temporal.ChronoUnit.WEEKS.between(anchor, d.with(java.time.temporal.TemporalAdjusters.previousOrSame(first))).toInt()
+
+    val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = pageOf(selected)) { center * 2 }
+    val currentSelected by androidx.compose.runtime.rememberUpdatedState(selected)
+    val currentOnSelect by androidx.compose.runtime.rememberUpdatedState(onSelect)
+    // Arrows / Today / a tap in the month grid changed the week: slide there.
+    LaunchedEffect(selected) {
+        val p = pageOf(selected)
+        if (p != pager.currentPage) pager.animateScrollToPage(p)
+    }
+    // A swipe settled on another week: select the same weekday in it.
+    LaunchedEffect(pager) {
+        androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { p ->
+            val sel = currentSelected
+            if (p != pageOf(sel)) {
+                val offset = java.time.temporal.ChronoUnit.DAYS.between(sel.with(java.time.temporal.TemporalAdjusters.previousOrSame(first)), sel)
+                currentOnSelect(weekStart(p).plusDays(offset))
+            }
+        }
+    }
+
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val c = Tracker.colors
-    Row(
+    Box(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(c.card)
-            .border(1.dp, c.line, RoundedCornerShape(20.dp))
-            .pointerInput(start) {
-                var total = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { total = 0f },
-                    onDragEnd = { if (total < -80f) onSwipe(true) else if (total > 80f) onSwipe(false) },
-                ) { _, amount -> total += amount }
-            }
-            .padding(horizontal = 6.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .border(1.dp, c.line, RoundedCornerShape(20.dp)),
     ) {
-        days.forEach { day ->
-            val isSel = day == selected
-            val isToday = day == today
-            Column(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(if (isSel) primary else Color.Transparent)
-                    .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
-                    .semantics { contentDescription = Dates.longDay(day) + (if (day in busy) ", has things to do" else "") }
-                    .padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxWidth(),
+            beyondViewportPageCount = 1,
+        ) { page ->
+            val start = weekStart(page)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    day.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (isSel) onPrimary else c.faint,
-                )
-                Text(
-                    day.dayOfMonth.toString(),
-                    style = NumberStyles.small.copy(fontWeight = FontWeight.ExtraBold),
-                    color = when {
-                        isSel -> onPrimary
-                        isToday -> primary
-                        day.isBefore(today) -> c.faint
-                        else -> MaterialTheme.colorScheme.onSurface
-                    },
-                )
-                Box(
-                    Modifier
-                        .padding(top = 3.dp)
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(if (day in busy) (if (isSel) onPrimary else primary) else Color.Transparent),
-                )
+                (0L until 7L).forEach { i ->
+                    val day = start.plusDays(i)
+                    val isSel = day == selected
+                    val isToday = day == today
+                    val bg by androidx.compose.animation.animateColorAsState(if (isSel) primary else Color.Transparent, label = "day")
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(bg)
+                            .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
+                            .semantics { contentDescription = Dates.longDay(day) + (if (day in busy) ", has things to do" else "") }
+                            .padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            day.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSel) onPrimary else c.faint,
+                        )
+                        Text(
+                            day.dayOfMonth.toString(),
+                            style = NumberStyles.small.copy(fontWeight = FontWeight.ExtraBold),
+                            color = when {
+                                isSel -> onPrimary
+                                isToday -> primary
+                                day.isBefore(today) -> c.faint
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        Box(
+                            Modifier
+                                .padding(top = 3.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(if (day in busy) (if (isSel) onPrimary else primary) else Color.Transparent),
+                        )
+                    }
+                }
             }
         }
     }

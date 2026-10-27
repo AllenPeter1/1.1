@@ -112,6 +112,14 @@ fun TaskRow(
     fillCard: Boolean = false,
     /** For a finished task: "Done 2:41 pm · Added 24 Oct · Took 3 days · On time". */
     doneInfo: com.allenpeter.dailytracker.domain.DoneInfo.Info? = null,
+    /** On Home, a finished task shows just "Done 4:30 pm" and its tag; the Done tab shows the full story. */
+    compactDone: Boolean = false,
+    /** "Done today · 4:52 pm" on a finished task, shown first, before its tag. */
+    doneLabel: String? = null,
+    /** Small grey text at the card's right edge, e.g. the time the task was added. */
+    trailingNote: String? = null,
+    /** "Took 7 h 37 min": how long from added to done. */
+    tookLabel: String? = null,
 ) {
     val colors = Tracker.colors
     val context = LocalContext.current
@@ -151,15 +159,28 @@ fun TaskRow(
                 val hasNotes = !task.notes.isNullOrBlank()
                 val hasMeta = (showDate && day != null) || remind != null || repeat.repeats || countdown != null ||
                     steps != null || list != null || hasNotes
-                if (task.done && doneInfo != null) {
+                if (task.done && (doneInfo != null || list != null || doneLabel != null || tookLabel != null)) {
                     Spacer(Modifier.height(6.dp))
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip(doneInfo.done, colors.income, colors.income.copy(alpha = 0.12f), icon = Icons.Rounded.Check)
-                        Chip(doneInfo.added, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2)
-                        doneInfo.took?.let { Chip(it, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Timer) }
-                        doneInfo.late?.let {
-                            if (doneInfo.onTime) Chip(it, colors.income, colors.income.copy(alpha = 0.12f))
-                            else Chip(it, colors.warning, colors.warning.copy(alpha = 0.14f))
+                        if (doneLabel != null) {
+                            Chip(doneLabel, colors.income, colors.income.copy(alpha = 0.12f), icon = Icons.Rounded.Check)
+                        } else if (doneInfo != null) {
+                            Chip(doneInfo.done, colors.income, colors.income.copy(alpha = 0.12f), icon = Icons.Rounded.Check)
+                        }
+                        if (tookLabel != null) {
+                            Chip(tookLabel, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Timer)
+                        }
+                        // The tag stays visible after the task is ticked off.
+                        if (list != null) {
+                            Chip(list, MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primaryContainer, icon = Icons.AutoMirrored.Rounded.Label)
+                        }
+                        if (doneInfo != null && !compactDone) {
+                            Chip(doneInfo.added, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2)
+                            doneInfo.took?.let { Chip(it, MaterialTheme.colorScheme.onSurfaceVariant, colors.card2, icon = Icons.Rounded.Timer) }
+                            doneInfo.late?.let {
+                                if (doneInfo.onTime) Chip(it, colors.income, colors.income.copy(alpha = 0.12f))
+                                else Chip(it, colors.warning, colors.warning.copy(alpha = 0.14f))
+                            }
                         }
                     }
                 }
@@ -205,6 +226,10 @@ fun TaskRow(
                         }
                     }
                 }
+            }
+            if (trailingNote != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(trailingNote, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             }
             if (task.important && !task.done) {
                 Spacer(Modifier.width(8.dp))

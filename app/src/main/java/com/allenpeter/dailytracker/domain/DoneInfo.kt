@@ -79,15 +79,20 @@ object DoneInfo {
 
     private fun days(n: Long) = if (n <= 1L) "1 day late" else "$n days late"
 
+    /** The real gap from added to done: "25 min", "7 h 37 min", "1 day 3 h", "3 days". */
+    @Suppress("UNUSED_PARAMETER")
     private fun span(ms: Long, from: LocalDate, to: LocalDate): String {
         val mins = (ms / 60_000).coerceAtLeast(0)
+        val h = mins / 60
+        val m = mins % 60
+        val d = h / 24
         return when {
             mins < 1 -> "a moment"
             mins < 60 -> "$mins min"
-            from == to -> "${mins / 60} h"
+            h < 24 -> if (m == 0L) "$h h" else "$h h $m min"
             else -> {
-                val days = ChronoUnit.DAYS.between(from, to)
-                if (days <= 1) "1 day" else "$days days"
+                val rest = h % 24
+                (if (d == 1L) "1 day" else "$d days") + (if (rest > 0) " $rest h" else "")
             }
         }
     }

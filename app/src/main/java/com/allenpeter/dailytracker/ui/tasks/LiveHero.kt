@@ -72,8 +72,8 @@ private var heroPlayedThisLaunch = false
  *  - a slow glow keeps circling inside it (theme colour + the bell panel's companion colour)
  *  - on opening, the ring fills and "5 of 8 done" counts up
  *  - the line under the count is the next task with a live countdown (orange in the last 10 min)
- *  - swipe for page 2: this month's money in / out and the top category
- *  - "Spent today" counts up, with a 7-day line beside it
+ *  - swipe for page 2: the last 7 days' spending as a line, with the week's total
+ *  - "Spent today" counts up, with "less / more than your usual day"
  *  - at 100% the ring glows, confetti pops once, and the message changes
  */
 @Composable
@@ -149,7 +149,7 @@ internal fun LiveHeroCard(state: HomeUiState, nowMillis: Long, onOpenDaybook: ()
     ) {
         val pager = rememberPagerState { 2 }
         HorizontalPager(state = pager, modifier = Modifier.fillMaxWidth().height(112.dp)) { page ->
-            if (page == 0) TasksPage(state, nowMillis, k, allDone, pulse) else MonthPage(state)
+            if (page == 0) TasksPage(state, nowMillis, k, allDone, pulse) else WeekPage(state)
         }
         // Page dots: swipe for "This month".
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.Center) {
@@ -173,10 +173,6 @@ internal fun LiveHeroCard(state: HomeUiState, nowMillis: Long, onOpenDaybook: ()
                 Column(Modifier.weight(1f)) {
                     Text("Spent today", style = MaterialTheme.typography.labelLarge, color = c.onHeroMuted)
                     Text(Money.format((state.spentToday * k).toLong(), state.currencyCode), style = NumberStyles.amountLarge, color = c.onHero)
-                    usualDay(state)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = c.onHeroMuted) }
-                }
-                if (state.glance.week.any { it > 0 }) {
-                    Sparkline(state.glance.week, c.onHero, Modifier.width(108.dp).height(40.dp))
                 }
             }
             val b = state.budget
@@ -289,7 +285,48 @@ private fun TasksPage(state: HomeUiState, nowMillis: Long, k: Float, allDone: Bo
     }
 }
 
-/** Page 2: this month's money in and out, how much of it is spent, and the top category. */
+/** Page 2: spending over the last 7 days as a line, with the week's total and day letters. */
+@Composable
+private fun WeekPage(state: HomeUiState) {
+    val c = Tracker.colors
+    val week = state.glance.week
+    val total = week.sum()
+    Column {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("Last 7 days", style = MaterialTheme.typography.labelLarge, color = c.onHeroMuted, modifier = Modifier.weight(1f))
+            Text(
+                Money.format(total, state.currencyCode),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = c.onHero,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        if (week.size == 7 && total > 0) {
+            Sparkline(week, c.onHero, Modifier.fillMaxWidth().height(58.dp))
+            // Day letters under each point, today last.
+            Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                (6 downTo 0).forEach { back ->
+                    val d = state.today.minusDays(back.toLong())
+                    Text(
+                        d.dayOfWeek.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault()),
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (back == 0) FontWeight.Bold else FontWeight.Normal),
+                        color = if (back == 0) c.onHero else c.onHeroMuted,
+                    )
+                }
+            }
+        } else {
+            Text(
+                "No spending logged this week yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = c.onHeroMuted,
+                modifier = Modifier.padding(top = 18.dp),
+            )
+        }
+    }
+}
+
+/** This month's money in and out (kept for later; the card's page 2 shows the week instead). */
+@Suppress("unused")
 @Composable
 private fun MonthPage(state: HomeUiState) {
     val c = Tracker.colors

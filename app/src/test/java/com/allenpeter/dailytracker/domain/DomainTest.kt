@@ -1116,11 +1116,11 @@ class ChartScaleTest {
         val a = DoneInfo.of(at(24, 10, 0), at(27, 14, 41), null, LocalDate.of(2026, 10, 26).toEpochDay(), now, z, l)
         assertEquals("Done 2:41 pm", a.done)
         assertEquals("Added 24 Oct", a.added)
-        assertEquals("Took 3 days", a.took)
+        assertEquals("Took 3 days 4 h", a.took)
         assertEquals("1 day late", a.late)
         // Reminder 10:00, done 10:05 the same day it was added at 8:00.
         val b = DoneInfo.of(at(27, 8, 0), at(27, 10, 5), at(27, 10, 0), LocalDate.of(2026, 10, 27).toEpochDay(), now, z, l)
-        assertEquals("Took 2 h", b.took)
+        assertEquals("Took 2 h 5 min", b.took)
         assertEquals("On time", b.late)
         assertTrue(b.onTime)
         assertEquals("Added today", b.added)

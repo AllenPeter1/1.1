@@ -332,31 +332,18 @@ fun TasksScreen(
                     }
                 }
             } else if (state.tab == TaskTab.DONE) {
-                // Done, grouped by the day each task was finished: "Today", "Yesterday", "Mon 26 Oct" …
-                val zone = java.time.ZoneId.systemDefault()
-                state.tasks.groupBy { t ->
-                    t.doneAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
-                }.forEach { (day, tasks) ->
-                    item(key = "done-$day") {
-                        Text(
-                            day?.let { Dates.relativeDayLabel(it, state.today) } ?: "Earlier",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 4.dp, top = 6.dp).animateItem(),
-                        )
-                    }
-                    items(tasks, key = { it.id }) { task ->
-                        TaskRow(
-                            task = task,
-                            today = state.today,
-                            onToggle = { toggle(task) },
-                            onEdit = { editing = task },
-                            onDelete = { deleteWithUndo(task) },
-                            modifier = Modifier.animateItem(),
-                            showDate = false,
-                            doneInfo = com.allenpeter.dailytracker.domain.DoneInfo.of(task.createdAt, task.doneAt, task.remindAt, task.epochDay, nowMillis),
-                        )
-                    }
+                // Done: a simple list, newest first. The added date shows once per run of the same day.
+                val firsts = firstOfAddedDay(state.tasks)
+                items(state.tasks, key = { it.id }) { task ->
+                    DoneRow(
+                        task = task,
+                        today = state.today,
+                        onToggle = { toggle(task) },
+                        onEdit = { editing = task },
+                        onDelete = { deleteWithUndo(task) },
+                        modifier = Modifier.animateItem(),
+                        showAdded = task.id in firsts,
+                    )
                 }
             } else {
                 items(state.tasks, key = { it.id }) { task ->
