@@ -1,5 +1,8 @@
 package com.allenpeter.dailytracker.ui.calendar
 
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
@@ -83,6 +86,10 @@ fun CalendarScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val messenger = LocalMessenger.current
     var editing by remember { mutableStateOf<TaskEntity?>(null) }
+    // Week strip by default; "Month" opens the full grid. Done and money start folded.
+    var monthOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var doneOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var moneyOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(state.selected) { onSelectedDay(state.selected) }
     val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
@@ -94,7 +101,8 @@ fun CalendarScreen(
     // Days with calendar events get a dot on the month grid too.
     val eventDays by androidx.compose.runtime.produceState(emptySet<LocalDate>(), state.month, calendar.allowed, calendar.version, showCal) {
         value = if (!calendar.allowed || !showCal) emptySet() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            com.allenpeter.dailytracker.data.PhoneCalendar.eventDays(calContext, state.month.atDay(1), state.month.atEndOfMonth())
+            com.allenpeter.dailytracker.data.PhoneCalendar.eventDays(calContext, state.month.atDay(1).minusDays(7), state.month.atEndOfMonth().plusDays(7))
+                .filter { !it.isBefore(state.today) }.toSet()
         }
     }
 
@@ -113,89 +121,63 @@ fun CalendarScreen(
     ) {
         item(key = "month") {
             MonthHeader(
-                month = state.month,
-                showToday = state.month != YearMonth.from(state.today) || state.selected != state.today,
-                onPrev = vm::previousMonth,
-                onNext = vm::nextMonth,
+                month = if (monthOpen) state.month else YearMonth.from(state.selected),
+                showToday = state.selected != state.today,
+                monthOpen = monthOpen,
+                onToggle = { monthOpen = !monthOpen },
+                onPrev = { if (monthOpen) vm.previousMonth() else vm.previousWeek() },
+                onNext = { if (monthOpen) vm.nextMonth() else vm.nextWeek() },
                 onToday = vm::goToday,
             )
         }
         item(key = "grid") {
             Box(Modifier.tourTarget(com.allenpeter.dailytracker.ui.tour.TourIds.GRID)) {
-            MonthGrid(
-                month = state.month,
-                today = state.today,
-                selected = state.selected,
-                busy = state.busyDays + eventDays,
-                onSelect = vm::select,
-                onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
-            )
-            }
-        }
-        item(key = "divider") { HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Tracker.colors.line) }
-        item(key = "dayTitle") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    dayTitle(state.selected, state.today),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
-                if (state.dayTx.isNotEmpty()) {
-                    val (text, color) = netAmount(state.dayTotals.netCents, state.currencyCode)
-                    Text(text, style = NumberStyles.small, color = color)
+                if (monthOpen) {
+                    MonthGrid(
+                        month = state.month,
+                        today = state.today,
+                        selected = state.selected,
+                        busy = state.busyDays + eventDays,
+                        onSelect = vm::select,
+                        onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
+                    )
+                } else {
+                    WeekStrip(
+                        selected = state.selected,
+                        today = state.today,
+                        busy = state.busyDays + eventDays,
+                        onSelect = vm::select,
+                        onSwipe = { forward -> if (forward) vm.nextWeek() else vm.previousWeek() },
+                    )
                 }
             }
         }
-        if (calendar.allowed || calendar.dismissed) {
-            item(key = "calSwitch") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.FilterChip(
-                        selected = true,
-                        onClick = {},
-                        label = { Text("Daysum") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.EventNote, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    )
-                    androidx.compose.material3.FilterChip(
-                        selected = calendar.allowed && showCal,
-                        onClick = {
-                            if (!calendar.allowed) {
-                                // Said no before: ask again (or open Android settings if it won't ask).
-                                showCal = true
-                                calendar.request()
-                            } else {
-                                showCal = !showCal
-                                com.allenpeter.dailytracker.data.PhoneCalendar.setShowing(calContext, showCal)
-                            }
-                        },
-                        label = { Text(if (calendar.allowed && showCal) "Google Calendar: On" else "Google Calendar: Off") },
-                        leadingIcon = {
-                            Icon(
-                                if (calendar.allowed && showCal) Icons.Rounded.CheckCircle else Icons.Rounded.CalendarMonth,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        },
-                    )
+        // The day: its name and one short summary line.
+        val openTasks = state.dayTasks.filter { !it.done }
+            .sortedWith(compareBy<TaskEntity>({ it.remindAt == null }, { it.remindAt ?: 0L }))
+        val doneTasks = state.dayTasks.filter { it.done }
+        val allDay = events.filter { it.allDay }
+        val timedEvents = events.filter { !it.allDay }
+        item(key = "dayTitle") {
+            Column(Modifier.padding(top = 6.dp)) {
+                Text(
+                    dayTitle(state.selected, state.today),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    modifier = Modifier.semantics { heading() },
+                )
+                val parts = listOfNotNull(
+                    if (openTasks.isNotEmpty()) "${openTasks.size} to do" else null,
+                    if (events.isNotEmpty()) "${events.size} event" + (if (events.size == 1) "" else "s") else null,
+                    if (state.dayTotals.expenseCents > 0) "spent " + com.allenpeter.dailytracker.domain.Money.format(state.dayTotals.expenseCents, state.currencyCode) else null,
+                    if (state.dayTotals.incomeCents > 0) "in " + com.allenpeter.dailytracker.domain.Money.format(state.dayTotals.incomeCents, state.currencyCode) else null,
+                )
+                if (parts.isNotEmpty()) {
+                    Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         if (!calendar.allowed && !calendar.dismissed) {
             item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
-        }
-        // Three clear groups, each with its own header: meetings from the phone's calendar,
-        // Daysum tasks (to do first, by time; done at the bottom), and money for the day.
-        if (events.isNotEmpty()) {
-            item(key = "calLabel") {
-                DaySection(
-                    icon = Icons.Rounded.CalendarMonth,
-                    title = "Meetings & events",
-                    detail = "${events.size} from Google Calendar",
-                    tint = Color(0xFF0B6BCB),
-                )
-            }
-        }
-        items(events, key = { "e${it.id}-${it.start}" }) { e ->
-            com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
         }
         if (state.dayTasks.isEmpty() && state.dayTx.isEmpty() && events.isEmpty()) {
             item(key = "empty") {
@@ -206,65 +188,60 @@ fun CalendarScreen(
                 )
             }
         }
-        val sortedTasks = state.dayTasks.sortedWith(
-            compareBy<TaskEntity>({ it.done }, { it.remindAt == null }, { it.remindAt ?: 0L }),
-        )
-        if (sortedTasks.isNotEmpty()) {
-            item(key = "taskLabel") {
-                val open = sortedTasks.count { !it.done }
-                val finished = sortedTasks.size - open
-                DaySection(
-                    icon = Icons.Rounded.CheckCircle,
-                    title = "Tasks",
-                    detail = listOfNotNull(
-                        if (open > 0) "$open to do" else null,
-                        if (finished > 0) "$finished done" else null,
-                    ).joinToString(" · "),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+        if (allDay.isNotEmpty()) {
+            item(key = "allDayLabel") { SmallLabel("All day") }
+            items(allDay, key = { "ad${it.id}-${it.start}" }) { e ->
+                com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
             }
         }
-        items(sortedTasks, key = { "t" + it.id }) { task ->
-            // A repeating task's later date shows as a copy: edit/delete change the real task,
-            // and it can be ticked off once that day comes.
-            val real = state.real[task.id] ?: task
-            val copy = com.allenpeter.dailytracker.ui.tasks.RepeatCopies.isCopy(task, state.real)
-            TaskRow(
-                task = task,
-                today = state.today,
-                showDate = false,
-                onToggle = {
-                    if (copy) {
-                        messenger.show(
-                            "This repeat is for ${com.allenpeter.dailytracker.domain.Dates.relativeDayLabel(state.selected, state.today)} — tick it off on the day. " +
-                                "Next due: ${real.epochDay?.let { com.allenpeter.dailytracker.domain.Dates.relativeDayLabel(LocalDate.ofEpochDay(it), state.today) } ?: "today"}.",
-                        )
-                    } else {
-                        vm.toggle(task)
-                    }
-                },
-                onEdit = { editing = real },
-                onDelete = { deleteWithUndo(real) },
-                modifier = Modifier.animateItem(),
-                countdown = com.allenpeter.dailytracker.domain.Countdown.of(task.remindAt, task.epochDay, task.done, System.currentTimeMillis()),
-            )
+        if (timedEvents.isNotEmpty()) {
+            item(key = "meetLabel") { SmallLabel("Meetings") }
+            items(timedEvents, key = { "e${it.id}-${it.start}" }) { e ->
+                com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
+            }
+        }
+        if (openTasks.isNotEmpty()) {
+            item(key = "todoLabel") { SmallLabel("To do") }
+        }
+        items(openTasks, key = { "t" + it.id }) { task ->
+            CalendarTaskRow(task, state, vm, messenger, onEdit = { editing = it }, onDelete = { deleteWithUndo(it) })
+        }
+        // Done and money, folded into one line each.
+        if (doneTasks.isNotEmpty()) {
+            item(key = "doneRow") {
+                FoldRow(
+                    icon = Icons.Rounded.CheckCircle,
+                    tint = Tracker.colors.income,
+                    text = "Done · ${doneTasks.size}",
+                    open = doneOpen,
+                    onClick = { doneOpen = !doneOpen },
+                )
+            }
+            if (doneOpen) {
+                items(doneTasks, key = { "d" + it.id }) { task ->
+                    CalendarTaskRow(task, state, vm, messenger, onEdit = { editing = it }, onDelete = { deleteWithUndo(it) })
+                }
+            }
         }
         if (state.dayTx.isNotEmpty()) {
-            item(key = "moneyLabel") {
+            item(key = "moneyRow") {
                 val t = state.dayTotals
-                DaySection(
+                FoldRow(
                     icon = Icons.Rounded.AccountBalanceWallet,
-                    title = "Money",
-                    detail = listOfNotNull(
-                        if (t.expenseCents > 0) "Spent " + com.allenpeter.dailytracker.domain.Money.format(t.expenseCents, state.currencyCode) else null,
-                        if (t.incomeCents > 0) "In " + com.allenpeter.dailytracker.domain.Money.format(t.incomeCents, state.currencyCode) else null,
-                    ).joinToString(" · ").ifEmpty { "${state.dayTx.size} entries" },
                     tint = Tracker.colors.expense,
+                    text = "Money · " + listOfNotNull(
+                        if (t.expenseCents > 0) "spent " + com.allenpeter.dailytracker.domain.Money.format(t.expenseCents, state.currencyCode) else null,
+                        if (t.incomeCents > 0) "in " + com.allenpeter.dailytracker.domain.Money.format(t.incomeCents, state.currencyCode) else null,
+                    ).joinToString(" · ").ifEmpty { "${state.dayTx.size} entries" },
+                    open = moneyOpen,
+                    onClick = { moneyOpen = !moneyOpen },
                 )
             }
-        }
-        items(state.dayTx, key = { "x" + it.id }) { tx ->
-            TxRow(tx = tx, currencyCode = state.currencyCode, onOpen = { onOpenEntry(tx.id) }, modifier = Modifier.animateItem())
+            if (moneyOpen) {
+                items(state.dayTx, key = { "x" + it.id }) { tx ->
+                    TxRow(tx = tx, currencyCode = state.currencyCode, onOpen = { onOpenEntry(tx.id) }, modifier = Modifier.animateItem())
+                }
+            }
         }
     }
 
@@ -299,6 +276,8 @@ private fun dayTitle(day: LocalDate, today: LocalDate): String {
 private fun MonthHeader(
     month: YearMonth,
     showToday: Boolean,
+    monthOpen: Boolean,
+    onToggle: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onToday: () -> Unit,
@@ -313,9 +292,169 @@ private fun MonthHeader(
             modifier = Modifier.weight(1f).semantics { heading() },
         )
         if (showToday) TextButton(onClick = onToday) { Text("Today") }
-        IconButton(onClick = onPrev) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = "Previous month") }
-        IconButton(onClick = onNext) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = "Next month") }
+        IconButton(onClick = onPrev) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, contentDescription = if (monthOpen) "Previous month" else "Previous week") }
+        IconButton(onClick = onNext) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = if (monthOpen) "Next month" else "Next week") }
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer)
+                .clickable(onClickLabel = if (monthOpen) "Show one week" else "Show the whole month", onClick = onToggle)
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(if (monthOpen) "Week" else "Month", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Icon(
+                if (monthOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
+}
+
+/** One week in a card: day letter, date, and a dot when something is still to do. Swipe for other weeks. */
+@Composable
+private fun WeekStrip(
+    selected: LocalDate,
+    today: LocalDate,
+    busy: Set<LocalDate>,
+    onSelect: (LocalDate) -> Unit,
+    onSwipe: (forward: Boolean) -> Unit,
+) {
+    val first = remember { Dates.firstDayOfWeek() }
+    val start = selected.with(java.time.temporal.TemporalAdjusters.previousOrSame(first))
+    val days = (0L until 7L).map { start.plusDays(it) }
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val c = Tracker.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(c.card)
+            .border(1.dp, c.line, RoundedCornerShape(20.dp))
+            .pointerInput(start) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onDragEnd = { if (total < -80f) onSwipe(true) else if (total > 80f) onSwipe(false) },
+                ) { _, amount -> total += amount }
+            }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        days.forEach { day ->
+            val isSel = day == selected
+            val isToday = day == today
+            Column(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isSel) primary else Color.Transparent)
+                    .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
+                    .semantics { contentDescription = Dates.longDay(day) + (if (day in busy) ", has things to do" else "") }
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    day.dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isSel) onPrimary else c.faint,
+                )
+                Text(
+                    day.dayOfMonth.toString(),
+                    style = NumberStyles.small.copy(fontWeight = FontWeight.ExtraBold),
+                    color = when {
+                        isSel -> onPrimary
+                        isToday -> primary
+                        day.isBefore(today) -> c.faint
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                )
+                Box(
+                    Modifier
+                        .padding(top = 3.dp)
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(if (day in busy) (if (isSel) onPrimary else primary) else Color.Transparent),
+                )
+            }
+        }
+    }
+}
+
+/** A plain small label over a group ("All day", "Meetings", "To do"). */
+@Composable
+private fun SmallLabel(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+    )
+}
+
+/** "✓ Done · 5   Show ▾" — a folded group; tap to open or close it. */
+@Composable
+private fun FoldRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, text: String, open: Boolean, onClick: () -> Unit) {
+    val c = Tracker.colors
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(c.card)
+            .border(1.dp, c.line, RoundedCornerShape(18.dp))
+            .clickable(onClickLabel = if (open) "Hide" else "Show", onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
+        Text(if (open) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(
+            if (open) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+/** A task on the selected day; a repeating task's later date is a read-only copy. */
+@Composable
+private fun CalendarTaskRow(
+    task: TaskEntity,
+    state: CalendarUiState,
+    vm: CalendarViewModel,
+    messenger: com.allenpeter.dailytracker.ui.Messenger,
+    onEdit: (TaskEntity) -> Unit,
+    onDelete: (TaskEntity) -> Unit,
+) {
+    val real = state.real[task.id] ?: task
+    val copy = com.allenpeter.dailytracker.ui.tasks.RepeatCopies.isCopy(task, state.real)
+    val now = System.currentTimeMillis()
+    TaskRow(
+        task = task,
+        today = state.today,
+        showDate = false,
+        onToggle = {
+            if (copy) {
+                messenger.show(
+                    "This repeat is for ${Dates.relativeDayLabel(state.selected, state.today)} — tick it off on the day. " +
+                        "Next due: ${real.epochDay?.let { Dates.relativeDayLabel(LocalDate.ofEpochDay(it), state.today) } ?: "today"}.",
+                )
+            } else {
+                vm.toggle(task)
+            }
+        },
+        onEdit = { onEdit(real) },
+        onDelete = { onDelete(real) },
+        countdown = com.allenpeter.dailytracker.domain.Countdown.late(task.remindAt, task.epochDay, task.done, now)
+            ?: com.allenpeter.dailytracker.domain.Countdown.of(task.remindAt, task.epochDay, task.done, now),
+        doneInfo = if (task.done) com.allenpeter.dailytracker.domain.DoneInfo.of(task.createdAt, task.doneAt, task.remindAt, task.epochDay, now) else null,
+    )
 }
 
 @Composable

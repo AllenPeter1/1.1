@@ -39,6 +39,8 @@ data class TaskEntity(
     val checklist: String? = null,
     /** List / tag name such as "Work" or "Home"; null = no list. */
     val listName: String? = null,
+    /** When it was ticked off (epoch millis); null = not done, or done before DB version 5. */
+    val doneAt: Long? = null,
 )
 
 @Entity(tableName = "transactions", indices = [Index("epochDay")])
@@ -312,7 +314,14 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [TaskEntity::class, TxEntity::class], version = 4, exportSchema = true)
+/** Version 4 → 5: when a task was ticked off, for "Done 2:41 pm · took 3 days". */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN doneAt INTEGER")
+    }
+}
+
+@Database(entities = [TaskEntity::class, TxEntity::class], version = 5, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
     abstract fun txDao(): TxDao
@@ -321,7 +330,7 @@ abstract class AppDatabase : RoomDatabase() {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context.applicationContext, AppDatabase::class.java, "daily_tracker.db")
                 // Never use destructive migration: it would wipe people's data. Add a Migration for each new version.
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

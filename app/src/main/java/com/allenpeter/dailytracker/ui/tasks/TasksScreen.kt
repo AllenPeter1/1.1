@@ -180,11 +180,11 @@ fun TasksScreen(
         }
     }
 
-    // Today as a list or as a timeline (with the phone's calendar meetings).
-    var timeline by rememberSaveable { mutableStateOf(false) }
+    // Today is one view (missed → now → still to come → anytime → done), with the phone's meetings.
+    var doneOpen by rememberSaveable { mutableStateOf(false) }
     val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
     val todayEvents by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.today, calendar)
-    val showTimeline = timeline && state.tab == TaskTab.TODAY
+    val showTimeline = state.tab == TaskTab.TODAY
     // A clock for the countdowns ("in 14 min"): moves every 30 seconds while the screen is open.
     val nowMillis by androidx.compose.runtime.produceState(System.currentTimeMillis()) {
         while (true) {
@@ -217,9 +217,10 @@ fun TasksScreen(
                 onSearch = onSearch,
                 ringKey = ringKey,
                 onBell = { island = if (island == IslandMode.OPEN) IslandMode.SETTLE else IslandMode.OPEN },
+                nowMillis = nowMillis,
             )
         }
-        item(key = "hero") { HeroCard(state, onOpenDaybook) }
+        item(key = "hero") { LiveHeroCard(state, nowMillis, onOpenDaybook) }
         item(key = "add") {
             QuickAddField(
                 requestFocus = focusAddField,
@@ -243,14 +244,6 @@ fun TasksScreen(
                 onSelect = { vm.setTab(TaskTab.entries[it]) },
                 modifier = Modifier.padding(top = 4.dp),
             )
-        }
-        if (state.tab == TaskTab.TODAY) {
-            item(key = "viewMode") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ListChip("List", !timeline) { timeline = false }
-                    ListChip("Timeline", timeline) { timeline = true }
-                }
-            }
         }
         if (showTimeline && !calendar.allowed && !calendar.dismissed) {
             item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
@@ -277,6 +270,8 @@ fun TasksScreen(
                 onToggle = { toggle(it) },
                 onEdit = { editing = it },
                 onDelete = { deleteWithUndo(it) },
+                doneOpen = doneOpen,
+                onToggleDone = { doneOpen = !doneOpen },
             )
         } else if (!state.loading && state.tasks.isEmpty()) {
             item(key = "empty") {
@@ -333,6 +328,33 @@ fun TasksScreen(
                             modifier = Modifier.animateItem(),
                             showDate = false,
                             countdown = countdownOf(task),
+                        )
+                    }
+                }
+            } else if (state.tab == TaskTab.DONE) {
+                // Done, grouped by the day each task was finished: "Today", "Yesterday", "Mon 26 Oct" …
+                val zone = java.time.ZoneId.systemDefault()
+                state.tasks.groupBy { t ->
+                    t.doneAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                }.forEach { (day, tasks) ->
+                    item(key = "done-$day") {
+                        Text(
+                            day?.let { Dates.relativeDayLabel(it, state.today) } ?: "Earlier",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, top = 6.dp).animateItem(),
+                        )
+                    }
+                    items(tasks, key = { it.id }) { task ->
+                        TaskRow(
+                            task = task,
+                            today = state.today,
+                            onToggle = { toggle(task) },
+                            onEdit = { editing = task },
+                            onDelete = { deleteWithUndo(task) },
+                            modifier = Modifier.animateItem(),
+                            showDate = false,
+                            doneInfo = com.allenpeter.dailytracker.domain.DoneInfo.of(task.createdAt, task.doneAt, task.remindAt, task.epochDay, nowMillis),
                         )
                     }
                 }
@@ -395,8 +417,9 @@ fun TasksScreen(
 }
 
 @Composable
-private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, onBell: () -> Unit) {
-    val hour = LocalTime.now().hour // read on every redraw, so it follows the clock
+private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, onBell: () -> Unit, nowMillis: Long = System.currentTimeMillis()) {
+    val nowTime = java.time.Instant.ofEpochMilli(nowMillis).atZone(java.time.ZoneId.systemDefault()).toLocalTime()
+    val hour = nowTime.hour // follows the clock (the screen ticks every 30 s)
     val locale = java.util.Locale.getDefault()
     val weekday = state.today.format(java.time.format.DateTimeFormatter.ofPattern("EEEE", locale))
     val dayMonth = state.today.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", locale))
@@ -417,7 +440,7 @@ private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, o
     ) {
         // Top row: the date, set out like a calendar page, with the bell and search.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SkyIcon(hour = hour, size = 56.dp)
+            SkyIcon(hour = hour, size = 56.dp, minuteOfDay = nowTime.hour * 60 + nowTime.minute)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) { contentDescription = "$weekday, $dayMonth" }) {
                 Text(
@@ -451,7 +474,8 @@ private fun HomeHeader(state: HomeUiState, onSearch: () -> Unit, ringKey: Int, o
 /** The welcome animation plays once per app start, not every time Home scrolls back into view. */
 private var greetedThisLaunch = false
 
-/** The accent card: today's task progress, today's spending and the budget. */
+/** The previous, still accent card (replaced by [LiveHeroCard]). */
+@Suppress("unused")
 @Composable
 private fun HeroCard(state: HomeUiState, onOpenDaybook: () -> Unit) {
     val c = Tracker.colors

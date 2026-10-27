@@ -1082,4 +1082,56 @@ class ChartScaleTest {
         assertTrue(c(at(27, 9, 52))!!.soon)
         assertNull(c(at(27, 11, 0))!!.fill)
     }
+
+    @Test fun missedLabels() {
+        val z = java.time.ZoneOffset.UTC
+        fun at(d: Int, h: Int, m: Int) = java.time.LocalDateTime.of(2026, 10, d, h, m).toInstant(z).toEpochMilli()
+        val now = at(27, 15, 34)
+        val today = LocalDate.of(2026, 10, 27).toEpochDay()
+        assertEquals("34 min ago", Countdown.late(at(27, 15, 0), today, false, now, z)!!.text)
+        assertEquals("4 h ago", Countdown.late(at(27, 11, 0), today, false, now, z)!!.text)
+        assertEquals("yesterday", Countdown.late(null, today - 1, false, now, z)!!.text)
+        assertEquals("3 days ago", Countdown.late(at(24, 9, 0), today - 3, false, now, z)!!.text)
+        assertNull(Countdown.late(at(27, 16, 0), today, false, now, z))
+        assertNull(Countdown.late(null, today, false, now, z))
+        assertNull(Countdown.late(at(27, 11, 0), today, true, now, z))
+    }
+
+    @Test fun upNextAndPillAgree() {
+        val z = java.time.ZoneOffset.UTC
+        val three = java.time.LocalDateTime.of(2026, 10, 27, 15, 0).toInstant(z).toEpochMilli()
+        val now = three - 80_000 // 1 min 20 s before 3:00 pm
+        val pill = Countdown.of(three, LocalDate.of(2026, 10, 27).toEpochDay(), false, now, z)!!.text
+        assertEquals("in 2 min", pill)
+        assertEquals(pill, Countdown.until(three, now, z))
+        assertEquals("now", Countdown.until(three, three, z))
+    }
+
+    @Test fun doneInfoLabels() {
+        val z = java.time.ZoneOffset.UTC
+        val l = Locale.ENGLISH
+        fun at(d: Int, h: Int, m: Int) = java.time.LocalDateTime.of(2026, 10, d, h, m).toInstant(z).toEpochMilli()
+        val now = at(27, 15, 47)
+        // Added 24 Oct, due 26 Oct (no time), done today 2:41 pm.
+        val a = DoneInfo.of(at(24, 10, 0), at(27, 14, 41), null, LocalDate.of(2026, 10, 26).toEpochDay(), now, z, l)
+        assertEquals("Done 2:41 pm", a.done)
+        assertEquals("Added 24 Oct", a.added)
+        assertEquals("Took 3 days", a.took)
+        assertEquals("1 day late", a.late)
+        // Reminder 10:00, done 10:05 the same day it was added at 8:00.
+        val b = DoneInfo.of(at(27, 8, 0), at(27, 10, 5), at(27, 10, 0), LocalDate.of(2026, 10, 27).toEpochDay(), now, z, l)
+        assertEquals("Took 2 h", b.took)
+        assertEquals("On time", b.late)
+        assertTrue(b.onTime)
+        assertEquals("Added today", b.added)
+        // Reminder 9:00, done 11:30: 2 h late; done yesterday shows the day.
+        val c = DoneInfo.of(at(26, 8, 0), at(26, 11, 30), at(26, 9, 0), null, now, z, l)
+        assertEquals("Done yesterday, 11:30 am", c.done)
+        assertEquals("2 h late", c.late)
+        // Done before this version: no time known.
+        val d = DoneInfo.of(at(20, 9, 0), null, null, null, now, z, l)
+        assertEquals("Done", d.done)
+        assertNull(d.took)
+        assertNull(d.late)
+    }
 }

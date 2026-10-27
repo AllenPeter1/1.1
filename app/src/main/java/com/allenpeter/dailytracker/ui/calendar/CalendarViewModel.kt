@@ -46,14 +46,19 @@ class CalendarViewModel(
 
     private val allTasks = repository.allTasks()
 
+    /**
+     * Days that get a dot: something still TO DO (an open task, or a repeating task's later date).
+     * Money and finished tasks don't add dots, so the dots actually mean something.
+     * The range reaches a week past each end of the month, for the week strip.
+     */
     private val busy = month.flatMapLatest { m ->
-        val range = Dates.monthRange(m)
-        combine(repository.tasksBetween(range), repository.txBetween(range), allTasks) { tasks, txs, all ->
-            // Repeating tasks also mark the later days they fall on ("Weekly" → every Tuesday).
+        val monthRange = Dates.monthRange(m)
+        val range = (monthRange.first - 7)..(monthRange.last + 7)
+        combine(repository.tasksBetween(range), allTasks) { tasks, all ->
             val from = LocalDate.ofEpochDay(range.first)
             val to = LocalDate.ofEpochDay(range.last)
             val repeats = all.flatMap { com.allenpeter.dailytracker.ui.tasks.RepeatCopies.of(it, from, to) }.mapNotNull { it.epochDay }
-            (tasks.mapNotNull { it.epochDay } + txs.map { it.epochDay } + repeats).toSet().map(LocalDate::ofEpochDay).toSet()
+            (tasks.filter { !it.done }.mapNotNull { it.epochDay } + repeats).toSet().map(LocalDate::ofEpochDay).toSet()
         }
     }
 
@@ -100,6 +105,10 @@ class CalendarViewModel(
         month.value = YearMonth.now()
         selected.value = LocalDate.now()
     }
+
+    fun previousWeek() = select(selected.value.minusWeeks(1))
+
+    fun nextWeek() = select(selected.value.plusWeeks(1))
 
     fun select(day: LocalDate) {
         selected.value = day

@@ -82,6 +82,7 @@ class BackupManager(
                         put("notes", t.notes ?: JSONObject.NULL)
                         put("checklist", t.checklist ?: JSONObject.NULL)
                         put("list", t.listName ?: JSONObject.NULL)
+                        put("doneAt", t.doneAt ?: JSONObject.NULL)
                     })
                 }
             })
@@ -170,6 +171,7 @@ class BackupManager(
                         notes = o.optStringOrNull("notes"),
                         checklist = o.optStringOrNull("checklist"),
                         listName = o.optStringOrNull("list"),
+                        doneAt = if (!o.has("doneAt") || o.isNull("doneAt")) null else o.optLong("doneAt"),
                     )
                 }
             } ?: emptyList()

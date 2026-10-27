@@ -358,7 +358,7 @@ object Knowledge {
         t("task_notes", "note", "Open a task (tap it) and type in Notes — for addresses, numbers or details."),
         t("lists", "list", "Group tasks in lists like Work or Home: open a task → List, or type a hashtag — \"send report Friday #work\". Filter by list with the chips above your tasks."),
         t("important", "important", "Mark a task important by opening it → Important, or add \"!\" or \"urgent\" when you type it. Important tasks show a star and stay on top."),
-        t("timeline", "timeline", "On Home, under Today, switch from List to Timeline: your timed tasks and calendar meetings in order, with a red \"Now\" line, and everything else under \"Anytime today\"."),
+        t("timeline", "timeline", "Home → Today shows your day in order: missed tasks first, then a red \"Now\" line, what's still to come with \"in 14 min\", tasks without a time under \"Anytime today\", and finished ones folded under \"Done today\"."),
         t("backup_password", "backup & lock|safe", "Settings → Backup → Protect with a password. Your backups are then locked: only someone with the password can restore them. Write it down — if it's forgotten, the backup can't be opened."),
         t("goal_add", "saving & money|take|withdraw", "Daybook → Savings goals → tap \"Add money\" on the goal. Took some out? Use \"Take out\" in the same box. Tap the goal itself to rename it, change the target or delete it."),
         t("upcoming", "upcoming", "The Upcoming tab lists tasks with a future date, grouped by day — Tomorrow, then the days after."),

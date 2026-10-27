@@ -1,5 +1,7 @@
 package com.allenpeter.dailytracker.ui.tasks
 
+import com.allenpeter.dailytracker.domain.TxType
+import com.allenpeter.dailytracker.data.db.inMainTotals
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.allenpeter.dailytracker.data.SettingsRepository
@@ -41,6 +43,16 @@ data class HomeUiState(
     val alerts: List<TaskAlert> = emptyList(),
     /** Every task by id — to tell a repeating task's future copy (Upcoming) from the task itself. */
     val real: Map<Long, TaskEntity> = emptyMap(),
+    /** Money at a glance for the hero card: the last 7 days and this month. */
+    val glance: MoneyGlance = MoneyGlance(),
+)
+
+/** The hero card's money page and sparkline. [week] = spending per day, oldest first, today last. */
+data class MoneyGlance(
+    val week: List<Long> = emptyList(),
+    val monthIn: Long = 0,
+    val monthOut: Long = 0,
+    val topCategory: String? = null,
 )
 
 /** One line in the bell / island: an overdue task or a reminder set for today. */
@@ -66,10 +78,28 @@ class TasksViewModel(
 
     private val money = today.flatMapLatest { d ->
         val e = d.toEpochDay()
+        val m0 = d.withDayOfMonth(1).toEpochDay()
         combine(
             repository.spent(e..e),
-            repository.spent(d.withDayOfMonth(1).toEpochDay()..e),
-        ) { day, month -> day to month }
+            repository.spent(m0..e),
+            repository.txBetween(minOf(m0, e - 6)..e),
+        ) { day, month, txs ->
+            val main = txs.filter { it.inMainTotals }
+            val spend = main.filter { it.type == TxType.EXPENSE.name }
+            val week = (6 downTo 0).map { k -> spend.filter { it.epochDay == e - k }.sumOf { it.amountCents } }
+            val monthTx = main.filter { it.epochDay >= m0 }
+            val monthSpend = monthTx.filter { it.type == TxType.EXPENSE.name }
+            Triple(
+                day,
+                month,
+                MoneyGlance(
+                    week = week,
+                    monthIn = monthTx.filter { it.type == TxType.INCOME.name }.sumOf { it.amountCents },
+                    monthOut = monthSpend.sumOf { it.amountCents },
+                    topCategory = monthSpend.groupBy { it.category }.maxByOrNull { (_, l) -> l.sumOf { it.amountCents } }?.key,
+                ),
+            )
+        }
     }
 
     val state: StateFlow<HomeUiState> = combine(
@@ -78,7 +108,7 @@ class TasksViewModel(
         today,
         money,
         settingsRepository.settings,
-    ) { everything, (t, chosenList, _), day, (spentDay, spentMonth), settings ->
+    ) { everything, (t, chosenList, _), day, (spentDay, spentMonth, glance), settings ->
         val e = day.toEpochDay()
         fun inToday(task: TaskEntity): Boolean {
             val d = task.epochDay
@@ -105,7 +135,9 @@ class TasksViewModel(
             .filterNot { com.allenpeter.dailytracker.domain.RepeatRule.parse(it.repeatRule).isFrequent }
             .flatMap { RepeatCopies.of(it, day.plusDays(1), horizon, max = 4) }
         val upcoming = (upcomingReal + copies).sortedWith(compareBy<TaskEntity> { it.epochDay ?: Long.MAX_VALUE }.thenBy { it.remindAt ?: Long.MAX_VALUE })
-        val done = all.filter { it.done }.sortedByDescending { it.epochDay ?: Long.MIN_VALUE }
+        // Most recently finished first (older tasks without a done time: by their day).
+        val done = all.filter { it.done }
+            .sortedWith(compareBy<TaskEntity> { it.doneAt == null }.thenByDescending { it.doneAt ?: ((it.epochDay ?: 0L) * 86_400_000L) })
         val dueToday = everything.filter { it.epochDay == e }
         val doneToday = dueToday.count { it.done }
         val tier = Motivation.tier(doneToday, dueToday.size)
@@ -133,6 +165,7 @@ class TasksViewModel(
             list = selectedList,
             alerts = alertsFor(everything, day),
             real = everything.associateBy { it.id },
+            glance = glance,
             counts = mapOf(
                 TaskTab.TODAY to todayList.count { !it.done },
                 TaskTab.UPCOMING to upcomingReal.size,

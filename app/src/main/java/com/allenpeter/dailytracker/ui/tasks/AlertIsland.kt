@@ -1,5 +1,6 @@
 package com.allenpeter.dailytracker.ui.tasks
 
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -170,7 +171,37 @@ private val IslandBlack = Color(0xFF0B0B0F)
 private val IslandText = Color(0xFFF5F5F7)
 private val IslandMuted = Color(0xFFA1A1AA)
 private val Overdue = Color(0xFFFF6B5E)
-private val Reminder = Color(0xFFFFB547)
+/**
+ * The island's own colours: they go WITH the theme without copying it — a deep base, the theme's
+ * glow plus a companion glow, and a soft accent for the reminder tags. One pairing per theme,
+ * picked by the theme colour's hue (violet → pink, blue → cyan, green → gold, orange → raspberry,
+ * rose → purple).
+ */
+internal data class IslandPalette(val baseA: Color, val baseB: Color, val glowA: Color, val glowB: Color, val accent: Color)
+
+private val IslandPalettes = listOf(
+    // hue of the theme colour to the palette
+    255f to IslandPalette(Color(0xFF140E30), Color(0xFF2A0D3D), Color(0xFF6E44D9), Color(0xFFE0559E), Color(0xFFF7A8D0)), // violet
+    228f to IslandPalette(Color(0xFF09122C), Color(0xFF07283A), Color(0xFF2F54EB), Color(0xFF14B8C4), Color(0xFF7FE3EC)), // blue
+    158f to IslandPalette(Color(0xFF05211A), Color(0xFF0A262E), Color(0xFF0B8A5F), Color(0xFFE2B33C), Color(0xFFF5D27A)), // green
+    18f to IslandPalette(Color(0xFF26110A), Color(0xFF2B0C1B), Color(0xFFD9541A), Color(0xFFE8467C), Color(0xFFFFC98B)), // orange
+    338f to IslandPalette(Color(0xFF270A19), Color(0xFF1B0D31), Color(0xFFD92D6B), Color(0xFF8B5CF6), Color(0xFFFFD1A6)), // rose
+)
+
+@Composable
+internal fun islandPalette(): IslandPalette {
+    val primary = MaterialTheme.colorScheme.primary
+    return remember(primary) {
+        val hsl = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(primary.toArgb(), hsl)
+        fun dist(a: Float, b: Float) = kotlin.math.abs(a - b).let { if (it > 180f) 360f - it else it }
+        IslandPalettes.minBy { dist(it.first, hsl[0]) }.second
+    }
+}
+
+/** Reminder tags and labels: the palette's soft accent — matches the theme, but isn't the same colour. */
+@Composable
+private fun reminderTint(): Color = islandPalette().accent
 private val AllClear = Color(0xFF34D399)
 /** The pill's background when nothing needs attention: a calm, positive deep green. */
 private val AllClearPill = Color(0xFF0E3B2A)
@@ -227,13 +258,14 @@ fun BellButton(count: Int, overdue: Boolean, ringKey: Int, onClick: () -> Unit) 
                     .heightIn(min = 18.dp)
                     .widthIn(min = 18.dp)
                     .clip(CircleShape)
-                    .background(if (overdue) Overdue else Reminder)
+                    .background(if (overdue) Overdue else reminderTint())
                     .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (count > 9) "9+" else "$count",
-                    color = Color.White,
+                    // White on coral (overdue); the palette's deep colour on its light accent, so it stays readable.
+                    color = if (overdue) Color.White else islandPalette().baseA,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -413,7 +445,7 @@ private fun Pill(
     val accent = when {
         overdue > 0 -> Overdue
         allClear -> AllClear
-        else -> Reminder
+        else -> reminderTint()
     }
     val pulse = rememberInfiniteTransition(label = "pulse")
     val dot by pulse.animateFloat(0.7f, 1.3f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "dot")
@@ -526,28 +558,40 @@ private fun Expanded(
     val reminders = alerts.size - overdue
     val accent = when {
         overdue > 0 -> Overdue
-        reminders > 0 -> Reminder
+        reminders > 0 -> reminderTint()
         else -> AllClear
     }
     val tone = MaterialTheme.colorScheme.primary
     val base = lerp(tone, Color.Black, 0.62f)
     val baseDeep = lerp(tone, Color.Black, 0.82f)
     val drift = rememberInfiniteTransition(label = "ambient")
-    val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(6_000, easing = LinearEasing), RepeatMode.Reverse), label = "t")
+    // One slow full turn: two glows circle the panel so the colour keeps moving.
+    val t by drift.animateFloat(0f, 1f, infiniteRepeatable(tween(9_000, easing = LinearEasing), RepeatMode.Restart), label = "t")
+    val pal = islandPalette()
     val shape = RoundedCornerShape(32.dp)
 
     Column(
         Modifier
             .fillMaxWidth()
             .drawBehind {
-                // Black like the island itself, with soft drifting light in the app's and the alert's colour.
-                drawRect(Brush.linearGradient(listOf(IslandBlack, baseDeep), start = Offset.Zero, end = Offset(size.width, size.height)))
-                val r1 = size.width * 0.75f
-                val c1 = Offset(size.width * (0.1f + 0.5f * t), size.height * 0.05f)
-                drawCircle(Brush.radialGradient(listOf(tone.copy(alpha = 0.40f), Color.Transparent), center = c1, radius = r1), r1, c1)
-                val r2 = size.width * 0.6f
-                val c2 = Offset(size.width * (0.95f - 0.4f * t), size.height * 0.95f)
-                drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = 0.25f), Color.Transparent), center = c2, radius = r2), r2, c2)
+                // The island's palette: a deep base, the theme's glow and a companion glow slowly
+                // circling, so it matches the app without being the same colour, and keeps moving.
+                drawRect(Brush.linearGradient(listOf(pal.baseA, pal.baseB), start = Offset.Zero, end = Offset(size.width, size.height)))
+                val a = t * 2f * Math.PI.toFloat()
+                val cx = size.width / 2f
+                val cy = size.height / 2f
+                val r1 = size.width * 0.8f
+                val c1 = Offset(cx + kotlin.math.cos(a) * size.width * 0.35f, cy + kotlin.math.sin(a) * size.height * 0.35f)
+                drawCircle(Brush.radialGradient(listOf(pal.glowA.copy(alpha = 0.50f), Color.Transparent), center = c1, radius = r1), r1, c1)
+                val r2 = size.width * 0.65f
+                val c2 = Offset(cx - kotlin.math.cos(a) * size.width * 0.4f, cy - kotlin.math.sin(a) * size.height * 0.4f)
+                drawCircle(Brush.radialGradient(listOf(pal.glowB.copy(alpha = 0.38f), Color.Transparent), center = c2, radius = r2), r2, c2)
+                // Something overdue: a faint warm glow in one corner, so it still reads as urgent.
+                if (overdue > 0) {
+                    val r3 = size.width * 0.5f
+                    val c3 = Offset(size.width, 0f)
+                    drawCircle(Brush.radialGradient(listOf(Overdue.copy(alpha = 0.18f), Color.Transparent), center = c3, radius = r3), r3, c3)
+                }
             }
             .padding(start = 18.dp, end = 14.dp, bottom = 16.dp, top = 14.dp + topClear),
     ) {
@@ -597,7 +641,7 @@ private fun Expanded(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (overdue > 0) StatChip(Icons.Rounded.ErrorOutline, "$overdue Overdue", Overdue)
-                if (reminders > 0) StatChip(Icons.Rounded.Alarm, if (reminders == 1) "1 Reminder" else "$reminders Reminders", Reminder)
+                if (reminders > 0) StatChip(Icons.Rounded.Alarm, if (reminders == 1) "1 Reminder" else "$reminders Reminders", reminderTint())
             }
             Spacer(Modifier.height(10.dp))
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
@@ -610,7 +654,7 @@ private fun Expanded(
                     overdueList.forEach { a -> AlertRow(a, today, is24, onToggle, onOpen) }
                 }
                 if (reminderList.isNotEmpty()) {
-                    SectionLabel("Reminders", Reminder)
+                    SectionLabel("Reminders", reminderTint())
                     reminderList.forEach { a -> AlertRow(a, today, is24, onToggle, onOpen) }
                 }
             }
@@ -650,7 +694,7 @@ private fun SectionLabel(text: String, color: Color) {
 @Composable
 private fun AlertRow(a: TaskAlert, today: LocalDate, is24: Boolean, onToggle: (TaskEntity) -> Unit, onOpen: (TaskEntity) -> Unit) {
     val t = a.task
-    val color = if (a.overdue) Overdue else Reminder
+    val color = if (a.overdue) Overdue else reminderTint()
     val zone = ZoneId.systemDefault()
     val (detail, tag) = if (a.overdue) {
         val d = t.epochDay?.let { LocalDate.ofEpochDay(it) }

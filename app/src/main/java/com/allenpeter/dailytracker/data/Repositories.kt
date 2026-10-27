@@ -346,7 +346,7 @@ class TrackerRepository(
             // ("1 of 6 done") and it lands in Done — then move the task itself to its next date.
             val doneDay = if (start.isAfter(today)) start else today
             val record = tasks.insert(
-                task.copy(id = 0, epochDay = doneDay.toEpochDay(), done = true, remindAt = null, repeatRule = Repeat.NONE.name),
+                task.copy(id = 0, epochDay = doneDay.toEpochDay(), done = true, remindAt = null, repeatRule = Repeat.NONE.name, doneAt = System.currentTimeMillis()),
             )
             lastRepeatRecord[task.id] = record
             updateTask(
@@ -358,7 +358,8 @@ class TrackerRepository(
             runCatching { hooks.onTaskActivity() }
             return next
         }
-        updateTask(task.copy(done = !task.done))
+        // Remember when it was ticked off (cleared again if unticked).
+        updateTask(task.copy(done = !task.done, doneAt = if (task.done) null else System.currentTimeMillis()))
         if (!task.done) runCatching { hooks.onTaskActivity() }
         return null
     }

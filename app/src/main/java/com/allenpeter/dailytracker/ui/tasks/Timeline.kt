@@ -1,5 +1,8 @@
 package com.allenpeter.dailytracker.ui.tasks
 
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -61,9 +64,12 @@ private sealed interface Slot {
 }
 
 /**
- * Today as a timeline: a rail runs down the left with a dot for every timed task and meeting,
- * done ones ticked, an arrow marking "Now", and the next thing highlighted with how long until it.
- * Everything without a time sits under "Anytime today".
+ * Today, as one simple view (no List / Timeline switch):
+ *  1. Missed — tasks whose time has passed (or from earlier days) and aren't done, in soft orange
+ *  2. the red Now line, then what's still to come in time order (tasks and calendar meetings),
+ *     each with "in 14 min"; the next one says "Up next" and its card fills during its last hour
+ *  3. Anytime today — tasks without a time
+ *  4. Done today — folded into one line; tap to show them
  */
 fun LazyListScope.timelineItems(
     tasks: List<TaskEntity>,
@@ -75,97 +81,129 @@ fun LazyListScope.timelineItems(
     onEdit: (TaskEntity) -> Unit,
     onDelete: (TaskEntity) -> Unit,
     nowMillis: Long = System.currentTimeMillis(),
+    doneOpen: Boolean = false,
+    onToggleDone: () -> Unit = {},
 ) {
     val zone = ZoneId.systemDefault()
-    val timed = ArrayList<Slot>()
+    val fmt = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
+    fun timeOf(t: TaskEntity): ZonedAt? = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(zone) }?.let { ZonedAt(it.toLocalDate(), it.toLocalTime()) }
+
+    val open = tasks.filter { !it.done }
+    val done = tasks.filter { it.done }
+    // Missed: earlier days, or a time today that has passed.
+    val missed = open.filter { t ->
+        val d = t.epochDay
+        (d != null && d < today.toEpochDay()) || (timeOf(t)?.let { it.day == today && it.time <= now } ?: false)
+    }.sortedWith(compareBy<TaskEntity>({ it.epochDay ?: Long.MAX_VALUE }, { it.remindAt ?: Long.MAX_VALUE }))
+    val ahead = ArrayList<Slot>()
     val anytime = ArrayList<TaskEntity>()
-    // Tasks from earlier days that are still open: shown first, under "Overdue", not as "Anytime today".
-    val overdue = tasks.filter { !it.done && it.epochDay != null && it.epochDay < today.toEpochDay() }
-        .sortedBy { it.epochDay }
-    for (t in tasks) {
-        if (t in overdue) continue
-        val at = t.remindAt?.let { Instant.ofEpochMilli(it).atZone(zone) }
-        if (at != null && at.toLocalDate() == today) timed += Slot.TaskSlot(t, at.toLocalTime()) else anytime += t
+    for (t in open) {
+        if (t in missed) continue
+        val at = timeOf(t)
+        if (at != null && at.day == today) ahead += Slot.TaskSlot(t, at.time) else anytime += t
     }
     val allDay = events.filter { it.allDay }
-    events.filter { !it.allDay }.forEach { e ->
+    // Meetings still to come or on right now (finished ones drop off).
+    events.filter { !it.allDay && it.end > nowMillis }.forEach { e ->
         val start = Instant.ofEpochMilli(e.start).atZone(zone)
-        timed += Slot.EventSlot(e, if (start.toLocalDate().isBefore(today)) LocalTime.MIN else start.toLocalTime())
+        ahead += Slot.EventSlot(e, if (start.toLocalDate().isBefore(today)) LocalTime.MIN else start.toLocalTime())
     }
-    timed.sortBy { it.at }
-    val fmt = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", Locale.getDefault())
-    val next = timed.firstOrNull { it.at > now }
+    ahead.sortBy { it.at }
+    val hadTimedToday = tasks.any { timeOf(it)?.day == today } || events.any { !it.allDay }
 
-    if (overdue.isNotEmpty()) {
-        item(key = "tl-overdue") {
-            Row(Modifier.padding(start = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Tracker.colors.expense, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    "Overdue · from earlier days",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Tracker.colors.expense,
-                )
-            }
-        }
-        overdue.forEach { t ->
-            item(key = "tl-o${t.id}") {
-                TaskRow(
-                    task = t,
-                    today = today,
-                    onToggle = { onToggle(t) },
-                    onEdit = { onEdit(t) },
-                    onDelete = { onDelete(t) },
-                    modifier = Modifier.animateItem(),
-                )
-            }
-        }
-        item(key = "tl-today-label") {
-            Text(
-                "Today",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 4.dp, top = 10.dp),
-            )
-        }
-    }
     allDay.forEach { e ->
         item(key = "tl-allday-${e.id}-${e.start}") { PhoneEventRow(e, Modifier.animateItem()) }
     }
-    if (timed.isEmpty()) {
-        item(key = "tl-empty") {
+
+    // 1 · Missed
+    if (missed.isNotEmpty()) {
+        item(key = "tl-missed") {
+            Row(Modifier.padding(start = 4.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = Tracker.colors.warning, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Missed · ${missed.size}", style = MaterialTheme.typography.labelLarge, color = Tracker.colors.warning)
+            }
+        }
+        missed.forEachIndexed { i, t ->
+            item(key = "tl-m${t.id}") {
+                val at = timeOf(t)
+                TimelineRow(
+                    time = if (at != null && at.day == today) at.time.format(fmt) else "Earlier",
+                    past = true,
+                    done = false,
+                    upNext = null,
+                    node = Tracker.colors.warning,
+                    first = i == 0,
+                    last = i == missed.lastIndex,
+                    modifier = Modifier.animateItem(),
+                ) {
+                    TaskRow(
+                        task = t,
+                        today = today,
+                        onToggle = { onToggle(t) },
+                        onEdit = { onEdit(t) },
+                        onDelete = { onDelete(t) },
+                        showDate = false,
+                        countdown = com.allenpeter.dailytracker.domain.Countdown.late(t.remindAt, t.epochDay, false, nowMillis),
+                    )
+                }
+            }
+        }
+        item(key = "tl-missed-hint") {
             Text(
-                "Nothing at a set time today. Add a time to a task — “call bank 3pm” — and it appears here.",
-                style = MaterialTheme.typography.bodyMedium,
+                "Tick them off, or tap one to move it to later.",
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp),
+                modifier = Modifier.padding(start = TIME_COL + RAIL_COL),
             )
         }
     }
-    var nowShown = false
-    timed.forEachIndexed { i, slot ->
-        if (!nowShown && slot.at > now) {
-            nowShown = true
-            item(key = "tl-now") { NowMarker(now.format(fmt), Modifier.animateItem()) }
+
+    // 2 · Now, then what's still to come
+    if (hadTimedToday || missed.isNotEmpty()) {
+        item(key = "tl-now") { NowMarker(now.format(fmt), Modifier.animateItem()) }
+    }
+    if (ahead.isEmpty() && hadTimedToday) {
+        item(key = "tl-clear") {
+            Text(
+                "Nothing else at a set time today.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = TIME_COL + RAIL_COL, top = 2.dp, bottom = 2.dp),
+            )
         }
+    }
+    val next = ahead.firstOrNull()
+    ahead.forEachIndexed { i, slot ->
         val key = when (slot) {
             is Slot.TaskSlot -> "tl-t${slot.task.id}"
             is Slot.EventSlot -> "tl-e${slot.event.id}-${slot.event.start}"
         }
         item(key = key) {
-            val done = slot is Slot.TaskSlot && slot.task.done
             val node = when (slot) {
                 is Slot.EventSlot -> if (slot.event.color != 0) Color(slot.event.color) else MaterialTheme.colorScheme.primary
                 is Slot.TaskSlot -> if (slot.task.important) Tracker.colors.warning else MaterialTheme.colorScheme.primary
             }
+            val onNow = slot is Slot.EventSlot && slot.event.start <= nowMillis
             TimelineRow(
                 time = slot.at.format(fmt),
-                past = slot.at <= now,
-                done = done,
-                upNext = if (slot === next) untilLabel(now, slot.at) else null,
+                past = false,
+                done = false,
+                upNext = when {
+                    onNow -> "On now"
+                    // Same countdown as the pill on the card, so the two never disagree.
+                    slot === next -> "Up next · " + com.allenpeter.dailytracker.domain.Countdown.until(
+                        when (slot) {
+                            is Slot.TaskSlot -> slot.task.remindAt ?: nowMillis
+                            is Slot.EventSlot -> slot.event.start
+                        },
+                        nowMillis,
+                    )
+                    else -> null
+                },
                 node = node,
                 first = i == 0,
-                last = i == timed.lastIndex,
+                last = i == ahead.lastIndex,
                 modifier = Modifier.animateItem(),
             ) {
                 when (slot) {
@@ -176,8 +214,7 @@ fun LazyListScope.timelineItems(
                         onEdit = { onEdit(slot.task) },
                         onDelete = { onDelete(slot.task) },
                         showDate = false,
-                        // "in 14 min" on every task still to come; the next one's card fills up.
-                        countdown = com.allenpeter.dailytracker.domain.Countdown.of(slot.task.remindAt, slot.task.epochDay, slot.task.done, nowMillis),
+                        countdown = com.allenpeter.dailytracker.domain.Countdown.of(slot.task.remindAt, slot.task.epochDay, false, nowMillis),
                         fillCard = slot === next,
                     )
                     is Slot.EventSlot -> PhoneEventRow(slot.event)
@@ -185,8 +222,8 @@ fun LazyListScope.timelineItems(
             }
         }
     }
-    if (!nowShown && timed.isNotEmpty()) item(key = "tl-now") { NowMarker(now.format(fmt), Modifier.animateItem()) }
 
+    // 3 · Anytime today
     if (anytime.isNotEmpty()) {
         item(key = "tl-anytime") {
             Row(Modifier.padding(start = 4.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -204,16 +241,67 @@ fun LazyListScope.timelineItems(
                     onEdit = { onEdit(t) },
                     onDelete = { onDelete(t) },
                     modifier = Modifier.animateItem(),
+                    showDate = false,
                 )
+            }
+        }
+    }
+
+    // 4 · Done today, folded
+    if (done.isNotEmpty()) {
+        item(key = "tl-done") {
+            Row(
+                Modifier
+                    .padding(top = 6.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Tracker.colors.card)
+                    .border(1.dp, Tracker.colors.line, RoundedCornerShape(18.dp))
+                    .clickable(onClickLabel = if (doneOpen) "Hide done tasks" else "Show done tasks", onClick = onToggleDone)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(24.dp).clip(CircleShape).background(Tracker.colors.income), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text("Done today · ${done.size}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(if (doneOpen) "Hide" else "Show", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    if (doneOpen) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        if (doneOpen) {
+            done.forEach { t ->
+                item(key = "tl-d${t.id}") {
+                    TaskRow(
+                        task = t,
+                        today = today,
+                        onToggle = { onToggle(t) },
+                        onEdit = { onEdit(t) },
+                        onDelete = { onDelete(t) },
+                        modifier = Modifier.animateItem(),
+                        showDate = false,
+                        doneInfo = com.allenpeter.dailytracker.domain.DoneInfo.of(t.createdAt, t.doneAt, t.remindAt, t.epochDay, nowMillis),
+                    )
+                }
             }
         }
     }
 }
 
+/** A day and a clock time, for sorting today's tasks. */
+private data class ZonedAt(val day: LocalDate, val time: LocalTime)
+
 private val TIME_COL = 58.dp
 private val RAIL_COL = 28.dp
 
-/** "in 25 min", "in 2 h 10 min". */
+/** Old label, kept for reference: rounded down, which disagreed with the pill. */
+@Suppress("unused")
 private fun untilLabel(now: LocalTime, at: LocalTime): String {
     val m = Duration.between(now, at).toMinutes().coerceAtLeast(1)
     return when {

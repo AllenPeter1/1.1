@@ -67,7 +67,11 @@ private val HillNight = Color(0xFF1E2A4A)
  * Respects the phone's "remove animations" setting.
  */
 @Composable
-fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
+fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp, minuteOfDay: Int = hour * 60) {
+    // How far through its part of the day it is (0..1): the sun climbs through the morning and
+    // crosses the sky through the afternoon with the real clock.
+    val morningK = ((minuteOfDay - 5 * 60) / 360f).coerceIn(0f, 1f)
+    val afternoonK = ((minuteOfDay - 12 * 60) / 300f).coerceIn(0f, 1f)
     val phase = DayPhase.of(hour)
     val context = LocalContext.current
     val reduceMotion = remember {
@@ -95,8 +99,8 @@ fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
             .semantics { contentDescription = phase.description },
     ) {
         when (phase) {
-            DayPhase.MORNING -> morning(p, rays, dr)
-            DayPhase.AFTERNOON -> afternoon(p, rays, dr)
+            DayPhase.MORNING -> morning(p, rays, dr, morningK)
+            DayPhase.AFTERNOON -> afternoon(p, rays, dr, afternoonK)
             DayPhase.EVENING -> evening(p, tw)
             DayPhase.NIGHT -> night(p, tw)
         }
@@ -106,14 +110,15 @@ fun SkyIcon(hour: Int, modifier: Modifier = Modifier, size: Dp = 52.dp) {
 // ---- scenes ----
 
 /** Sunrise: a pink-and-peach dawn sky, a big orange sun peeking over the hill, birds flying past. */
-private fun DrawScope.morning(p: Float, rays: Float, drift: Float) {
+private fun DrawScope.morning(p: Float, rays: Float, drift: Float, k: Float = 0.5f) {
     val top = lerp(Color(0xFF8E7CC3), Color(0xFFFF9EAA), p)
     val bottom = lerp(Color(0xFFFFB38A), Color(0xFFFFE3B8), p)
     drawRect(Brush.verticalGradient(listOf(top, bottom)))
     val w = size.width
     val horizon = size.height * 0.74f
     // The sun only half-rises — it's sunrise, not midday.
-    val sunY = lerp(size.height * 1.0f, size.height * 0.64f, p)
+    // Early morning it just peeks over the hill; by 11 am it's well up.
+    val sunY = lerp(size.height * 1.0f, lerp(size.height * 0.72f, size.height * 0.44f, k), p)
     clipRect(bottom = horizon) {
         drawCircle(Color(0x66FFD27A), w * 0.42f, Offset(w * 0.5f, sunY))
         sun(Offset(w * 0.5f, sunY), w * 0.2f, rays * 0.5f, alpha = 1f, tint = Color(0xFFFF9F43))
@@ -126,11 +131,13 @@ private fun DrawScope.morning(p: Float, rays: Float, drift: Float) {
 }
 
 /** Afternoon: deep blue sky, the sun high in the corner with turning rays, clouds drifting by. */
-private fun DrawScope.afternoon(p: Float, rays: Float, drift: Float) {
-    drawRect(Brush.verticalGradient(listOf(Color(0xFF3E9BFF), Color(0xFFBDE4FF))))
+private fun DrawScope.afternoon(p: Float, rays: Float, drift: Float, k: Float = 0.5f) {
+    // The sky warms a little as the afternoon goes on.
+    drawRect(Brush.verticalGradient(listOf(lerp(Color(0xFF3E9BFF), Color(0xFF6FA8E8), k), lerp(Color(0xFFBDE4FF), Color(0xFFFFE2C0), k))))
     val w = size.width
     val scale = 0.6f + 0.4f * p
-    sun(Offset(w * 0.7f, size.height * 0.28f), w * 0.17f * scale, rays, alpha = 1f)
+    // Noon: high on the left; 5 pm: lower on the right.
+    sun(Offset(w * lerp(0.3f, 0.78f, k), size.height * lerp(0.24f, 0.5f, k)), w * 0.17f * scale, rays, alpha = 1f)
     val c1 = ((drift + 0.15f) % 1f)
     val c2 = ((drift + 0.65f) % 1f)
     cloud(Offset(lerp(-w * 0.45f, w * 1.1f, c1), size.height * 0.55f), w * 0.09f)
