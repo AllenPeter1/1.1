@@ -1054,4 +1054,32 @@ class ChartScaleTest {
         assertFalse(RepeatRule.parse("DAYS:1,5").isFrequent)
         assertFalse(weekly.isFrequent)
     }
+
+    @Test fun countdownPills() {
+        val z = java.time.ZoneOffset.UTC
+        fun at(d: Int, h: Int, m: Int) = java.time.LocalDateTime.of(2026, 10, d, h, m).toInstant(z).toEpochMilli()
+        val now = at(27, 9, 46)
+        val today = LocalDate.of(2026, 10, 27).toEpochDay()
+        fun c(remind: Long?, day: Long? = today, done: Boolean = false) = Countdown.of(remind, day, done, now, z)
+        assertEquals("in 14 min", c(at(27, 10, 0))!!.text)
+        assertEquals("in 1 h 14 min", c(at(27, 11, 0))!!.text)
+        assertEquals("in 2 h", c(at(27, 11, 46))!!.text)
+        assertEquals("in 6 h", c(at(27, 15, 50))!!.text)
+        assertEquals("in 23 h", c(at(28, 9, 0), today + 1)!!.text)
+        assertEquals("tomorrow", c(at(28, 22, 0), today + 1)!!.text)
+        assertEquals("in 3 days", c(at(30, 9, 0), today + 3)!!.text)
+        // No time set: days only.
+        assertEquals("tomorrow", c(null, today + 1)!!.text)
+        assertEquals("in 4 days", c(null, today + 4)!!.text)
+        assertNull(c(null, today))
+        // Past, done: nothing.
+        assertNull(c(at(27, 9, 0)))
+        assertNull(c(at(27, 10, 0), done = true))
+        // Last hour: the card fills; last 10 minutes: "soon".
+        val next = c(at(27, 10, 0))!!
+        assertTrue(next.fill!! > 0.7f && next.fill!! < 0.8f)
+        assertFalse(next.soon)
+        assertTrue(c(at(27, 9, 52))!!.soon)
+        assertNull(c(at(27, 11, 0))!!.fill)
+    }
 }

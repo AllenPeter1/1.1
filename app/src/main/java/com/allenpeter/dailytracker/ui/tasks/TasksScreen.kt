@@ -185,6 +185,19 @@ fun TasksScreen(
     val calendar = com.allenpeter.dailytracker.ui.components.rememberPhoneCalendar()
     val todayEvents by com.allenpeter.dailytracker.ui.components.phoneEventsOn(state.today, calendar)
     val showTimeline = timeline && state.tab == TaskTab.TODAY
+    // A clock for the countdowns ("in 14 min"): moves every 30 seconds while the screen is open.
+    val nowMillis by androidx.compose.runtime.produceState(System.currentTimeMillis()) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            value = System.currentTimeMillis()
+        }
+    }
+    // The next task today with a time still to come — its card gets the soft fill.
+    val nextTimedId = remember(state.tasks, nowMillis) {
+        state.tasks.filter { !it.done && it.remindAt != null && it.remindAt > nowMillis && it.epochDay == state.today.toEpochDay() }
+            .minByOrNull { it.remindAt!! }?.id
+    }
+    fun countdownOf(t: TaskEntity) = com.allenpeter.dailytracker.domain.Countdown.of(t.remindAt, t.epochDay, t.done, nowMillis)
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val is24 = remember { android.text.format.DateFormat.is24HourFormat(ctx) }
 
@@ -258,7 +271,8 @@ fun TasksScreen(
                 tasks = state.tasks,
                 events = todayEvents,
                 today = state.today,
-                now = LocalTime.now(),
+                now = java.time.Instant.ofEpochMilli(nowMillis).atZone(java.time.ZoneId.systemDefault()).toLocalTime(),
+                nowMillis = nowMillis,
                 is24 = is24,
                 onToggle = { toggle(it) },
                 onEdit = { editing = it },
@@ -318,6 +332,7 @@ fun TasksScreen(
                             onDelete = { deleteWithUndo(real) },
                             modifier = Modifier.animateItem(),
                             showDate = false,
+                            countdown = countdownOf(task),
                         )
                     }
                 }
@@ -330,6 +345,8 @@ fun TasksScreen(
                         onEdit = { editing = task },
                         onDelete = { deleteWithUndo(task) },
                         modifier = Modifier.animateItem(),
+                        countdown = if (state.tab == TaskTab.DONE) null else countdownOf(task),
+                        fillCard = state.tab == TaskTab.TODAY && task.id == nextTimedId,
                     )
                 }
             }

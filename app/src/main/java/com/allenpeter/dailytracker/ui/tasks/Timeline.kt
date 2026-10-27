@@ -74,6 +74,7 @@ fun LazyListScope.timelineItems(
     onToggle: (TaskEntity) -> Unit,
     onEdit: (TaskEntity) -> Unit,
     onDelete: (TaskEntity) -> Unit,
+    nowMillis: Long = System.currentTimeMillis(),
 ) {
     val zone = ZoneId.systemDefault()
     val timed = ArrayList<Slot>()
@@ -175,6 +176,9 @@ fun LazyListScope.timelineItems(
                         onEdit = { onEdit(slot.task) },
                         onDelete = { onDelete(slot.task) },
                         showDate = false,
+                        // "in 14 min" on every task still to come; the next one's card fills up.
+                        countdown = com.allenpeter.dailytracker.domain.Countdown.of(slot.task.remindAt, slot.task.epochDay, slot.task.done, nowMillis),
+                        fillCard = slot === next,
                     )
                     is Slot.EventSlot -> PhoneEventRow(slot.event)
                 }

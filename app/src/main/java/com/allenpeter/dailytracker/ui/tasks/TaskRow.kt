@@ -1,5 +1,7 @@
 package com.allenpeter.dailytracker.ui.tasks
 
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.ui.draw.drawBehind
 import android.text.format.DateFormat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -104,16 +106,25 @@ fun TaskRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
     showDate: Boolean = true,
+    /** "in 14 min" pill for a task still to come; [Countdown.Info.fill] tints the card during its last hour. */
+    countdown: com.allenpeter.dailytracker.domain.Countdown.Info? = null,
+    /** Only the next task's card fills up, so the eye goes straight to it. */
+    fillCard: Boolean = false,
 ) {
     val colors = Tracker.colors
     val context = LocalContext.current
     val shape = RoundedCornerShape(18.dp)
+    val fillTarget = if (fillCard && !task.done) countdown?.fill ?: 0f else 0f
+    val fill by androidx.compose.animation.core.animateFloatAsState(fillTarget, androidx.compose.animation.core.tween(900), label = "fill")
+    val fillColor = if (countdown?.soon == true) colors.warning.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer
     SwipeToDelete(onDelete = onDelete, shape = shape, modifier = modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(colors.card)
+                // The next task's card slowly fills from the left during its last hour.
+                .drawBehind { if (fill > 0f) drawRect(fillColor, size = androidx.compose.ui.geometry.Size(size.width * fill, size.height)) }
                 .border(1.dp, colors.line, shape)
                 .clickable(onClickLabel = "Edit task", onClick = onEdit)
                 .padding(start = 4.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
@@ -136,7 +147,7 @@ fun TaskRow(
                 val steps = Checklist.progress(task.checklist)
                 val list = task.listName
                 val hasNotes = !task.notes.isNullOrBlank()
-                val hasMeta = (showDate && day != null) || remind != null || repeat.repeats ||
+                val hasMeta = (showDate && day != null) || remind != null || repeat.repeats || countdown != null ||
                     steps != null || list != null || hasNotes
                 if (hasMeta && !task.done) {
                     Spacer(Modifier.height(6.dp))
@@ -156,6 +167,14 @@ fun TaskRow(
                                 MaterialTheme.colorScheme.onSurfaceVariant,
                                 colors.card2,
                                 icon = Icons.Rounded.NotificationsActive,
+                            )
+                        }
+                        if (countdown != null) {
+                            Chip(
+                                countdown.text,
+                                if (countdown.soon) colors.warning else MaterialTheme.colorScheme.primary,
+                                if (countdown.soon) colors.warning.copy(alpha = 0.14f) else MaterialTheme.colorScheme.primaryContainer,
+                                icon = Icons.Rounded.Timer,
                             )
                         }
                         if (repeat.repeats) {
