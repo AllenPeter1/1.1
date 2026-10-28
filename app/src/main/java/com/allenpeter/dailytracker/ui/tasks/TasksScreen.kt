@@ -433,7 +433,7 @@ fun TasksScreen(
         TaskSheet(
             initial = task,
             defaultDay = null,
-            knownLists = state.lists,
+            knownLists = state.allLists,
             onDismiss = { editing = null },
             onSave = {
                 vm.save(it)

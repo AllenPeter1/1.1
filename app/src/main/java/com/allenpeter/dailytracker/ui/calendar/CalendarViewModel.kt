@@ -28,6 +28,11 @@ data class CalendarUiState(
     val selected: LocalDate = LocalDate.now(),
     /** Days that have anything on them get one small dot. */
     val busyDays: Set<LocalDate> = emptySet(),
+    /** How much is on each day (tasks, done or not, plus money entries) — for the month heatmap. */
+    val dayLoad: Map<LocalDate, Int> = emptyMap(),
+    /** The month at a glance: "14 tasks · spent AED 1,240". */
+    val monthTasks: Int = 0,
+    val monthSpentCents: Long = 0,
     val dayTasks: List<TaskEntity> = emptyList(),
     val dayTx: List<TxEntity> = emptyList(),
     val dayTotals: Totals = Totals.ZERO,
@@ -62,6 +67,26 @@ class CalendarViewModel(
         }
     }
 
+    /** Per-day load for the heatmap, and the month's totals. */
+    private val load = month.flatMapLatest { m ->
+        val monthRange = Dates.monthRange(m)
+        val range = (monthRange.first - 7)..(monthRange.last + 7)
+        combine(repository.tasksBetween(range), repository.txBetween(range), allTasks) { tasks, txs, all ->
+            val from = LocalDate.ofEpochDay(range.first)
+            val to = LocalDate.ofEpochDay(range.last)
+            val copies = all.flatMap { com.allenpeter.dailytracker.ui.tasks.RepeatCopies.of(it, from, to) }
+                .filter { c -> tasks.none { it.id == c.id && it.epochDay == c.epochDay } }
+            val days = (tasks + copies).mapNotNull { it.epochDay } + txs.map { it.epochDay }
+            val counts = days.groupingBy { LocalDate.ofEpochDay(it) }.eachCount()
+            val inMonth = monthRange
+            Triple(
+                counts,
+                tasks.count { (it.epochDay ?: Long.MIN_VALUE) in inMonth },
+                txs.filter { it.epochDay in inMonth && it.currency == null && it.category != "Transfer" && TxType.fromName(it.type) == TxType.EXPENSE }.sumOf { it.amountCents },
+            )
+        }
+    }
+
     private val dayData = selected.flatMapLatest { day ->
         val e = day.toEpochDay()
         combine(repository.tasksBetween(e..e), repository.txBetween(e..e), allTasks) { tasks, txs, all ->
@@ -73,13 +98,16 @@ class CalendarViewModel(
     }
 
     val state: StateFlow<CalendarUiState> = combine(
-        month,
-        selected,
+        combine(month, selected, ::Pair),
         busy,
         dayData,
         settingsRepository.settings,
-    ) { m, sel, busyDays, (tasks, txs, real), settings ->
+        load,
+    ) { (m, sel), busyDays, (tasks, txs, real), settings, (counts, monthTasks, monthSpent) ->
         CalendarUiState(
+            dayLoad = counts,
+            monthTasks = monthTasks,
+            monthSpentCents = monthSpent,
             loading = false,
             currencyCode = settings.currencyCode,
             month = m,

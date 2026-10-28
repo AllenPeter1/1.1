@@ -92,12 +92,16 @@ private sealed interface DayItem {
     data class Event(val event: PhoneCalendar.Event, override val start: Long, override val end: Long) : DayItem
 }
 
-private val HOUR: Dp = 64.dp
+private val HOUR: Dp = 56.dp
 private val LABEL_COL: Dp = 46.dp
 private val RAIL_X: Dp = 60.dp
 private val CARD_X: Dp = 80.dp
 private val MIN_CARD: Dp = 54.dp
 private val CARD_GAP: Dp = 6.dp
+private val FOLD: Dp = 34.dp
+
+/** A stretch of the day: drawn hour by hour, or folded when nothing is in it. */
+private data class Seg(val start: Long, val end: Long, val folded: Boolean)
 
 fun LazyListScope.timelineItems(
     tasks: List<TaskEntity>,
@@ -202,10 +206,35 @@ private fun DayView(
     val hourFmt = remember(is24) { DateTimeFormatter.ofPattern(if (is24) "HH:00" else "h a", Locale.getDefault()) }
 
     // The window: at least 8 am – 8 pm, stretched to fit everything and now.
-    fun hourOf(ms: Long) = ((ms - dayStart) / 3_600_000.0)
-    val firstHour = minOf(8.0, items.minOf { hourOf(it.start) }, hourOf(nowMillis)).toInt().coerceIn(0, 23)
-    val lastHour = maxOf(20.0, items.maxOf { hourOf(it.end) } + 0.5, hourOf(nowMillis) + 0.5).let { kotlin.math.ceil(it).toInt() }.coerceIn(firstHour + 1, 24)
-    fun yOf(ms: Long): Dp = HOUR * (hourOf(ms) - firstHour).toFloat()
+    // Only the hours that have something in them are drawn at full height; a stretch of an hour or
+    // more with nothing in it folds into one short "— 3 h free —" strip, so there's no empty scrolling.
+    val hr = 3_600_000L
+    fun floorH(ms: Long) = dayStart + ((ms - dayStart) / hr) * hr
+    fun ceilH(ms: Long) = dayStart + ((ms - dayStart + hr - 1) / hr) * hr
+    val wins = (items.map { floorH(it.start) to ceilH(maxOf(it.end, it.start + 30 * 60_000L)) } +
+        (floorH(nowMillis) to floorH(nowMillis) + hr)).sortedBy { it.first }
+    val merged = ArrayList<Pair<Long, Long>>()
+    for (w in wins) {
+        val last = merged.lastOrNull()
+        if (last != null && w.first <= last.second) merged[merged.lastIndex] = last.first to maxOf(last.second, w.second)
+        else merged += w
+    }
+    val segs = ArrayList<Seg>()
+    merged.forEachIndexed { i, w ->
+        if (i > 0) segs += Seg(merged[i - 1].second, w.first, folded = true)
+        segs += Seg(w.first, w.second, folded = false)
+    }
+    fun segHeight(sg: Seg): Dp = if (sg.folded) FOLD else HOUR * ((sg.end - sg.start).toFloat() / hr)
+    fun yOf(ms: Long): Dp {
+        var acc = 0.dp
+        for (sg in segs) {
+            if (ms <= sg.start) return acc
+            if (ms < sg.end) return acc + segHeight(sg) * ((ms - sg.start).toFloat() / (sg.end - sg.start))
+            acc += segHeight(sg)
+        }
+        return acc
+    }
+    val segTops = segs.map { yOf(it.start) }
 
     // Place the cards: at their real time, pushed down only if they'd overlap the one above.
     val placed = ArrayList<Placed>()
@@ -220,7 +249,7 @@ private fun DayView(
         placed += Placed(it, top, natural, top + 18.dp)
         floor = top + natural + CARD_GAP
     }
-    val totalHeight = max(HOUR * (lastHour - firstHour).toFloat(), floor) + 8.dp
+    val totalHeight = max(segs.fold(0.dp) { acc, sg -> acc + segHeight(sg) }, floor) + 8.dp
     val nowY by animateDpAsState(yOf(nowMillis).coerceIn(0.dp, totalHeight), tween(800), label = "now")
     val next = items.firstOrNull { it.start > nowMillis && !(it is DayItem.Task && it.task.done) }
 
@@ -235,17 +264,26 @@ private fun DayView(
             .background(c.card)
             .border(1.dp, c.line, RoundedCornerShape(20.dp))
             .drawBehind {
-                val hourPx = HOUR.toPx()
-                // Morning / afternoon / evening bands.
-                for (h in firstHour until lastHour) {
-                    val top = (h - firstHour) * hourPx
-                    val tint = when {
-                        h < 12 -> c.card2.copy(alpha = 0.55f)
-                        h < 17 -> Color.Transparent
-                        else -> c.card2.copy(alpha = 0.85f)
+                // Morning / afternoon / evening bands, hour lines; folded stretches get a soft strip.
+                segs.forEachIndexed { i, sg ->
+                    val top = segTops[i].toPx()
+                    if (sg.folded) {
+                        drawRect(c.card2, topLeft = Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, FOLD.toPx()))
+                    } else {
+                        var t = sg.start
+                        while (t < sg.end) {
+                            val h = ((t - dayStart) / hr).toInt()
+                            val y0 = yOf(t).toPx()
+                            val tint = when {
+                                h < 12 -> c.card2.copy(alpha = 0.45f)
+                                h < 17 -> Color.Transparent
+                                else -> c.card2.copy(alpha = 0.75f)
+                            }
+                            drawRect(tint, topLeft = Offset(0f, y0), size = androidx.compose.ui.geometry.Size(size.width, HOUR.toPx()))
+                            drawLine(c.line, Offset(RAIL_X.toPx() + 10.dp.toPx(), y0), Offset(size.width, y0), strokeWidth = 1f)
+                            t += hr
+                        }
                     }
-                    drawRect(tint, topLeft = Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, hourPx))
-                    drawLine(c.line, Offset(RAIL_X.toPx() + 10.dp.toPx(), top), Offset(size.width, top), strokeWidth = 1f)
                 }
                 // The rail: solid up to now, dashed after.
                 val x = RAIL_X.toPx()
@@ -257,43 +295,30 @@ private fun DayView(
                 )
             },
     ) {
-        // Hour labels and part-of-day names.
-        for (h in firstHour until lastHour) {
-            val top = HOUR * (h - firstHour).toFloat()
-            Text(
-                LocalTime.of(h, 0).format(hourFmt).lowercase(Locale.getDefault()),
-                style = MaterialTheme.typography.labelSmall,
-                color = c.faint,
-                modifier = Modifier.offset(x = 8.dp, y = top + 4.dp).width(LABEL_COL),
-            )
-            val part = when (h) { firstHour -> partOfDay(h); 12 -> "AFTERNOON"; 17 -> "EVENING"; else -> null }
-            if (part != null && (h == firstHour || h > firstHour)) {
+        // Hour labels for the drawn hours; each folded stretch says how much free time it hides.
+        segs.forEachIndexed { i, sg ->
+            if (sg.folded) {
+                val before = items.filter { it.end <= sg.start }.maxOfOrNull { it.end } ?: sg.start
+                val after = items.filter { it.start >= sg.end }.minOfOrNull { it.start } ?: sg.end
+                val free = (after - before) / 60_000
                 Text(
-                    part,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
-                    color = c.faint.copy(alpha = 0.8f),
-                    modifier = Modifier.offset(x = 8.dp, y = top + 20.dp),
+                    "— ${freeText(free)} free —",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = c.faint,
+                    modifier = Modifier.offset(x = CARD_X + 8.dp, y = segTops[i] + (FOLD - 16.dp) / 2),
                 )
+            } else {
+                var t = sg.start
+                while (t < sg.end) {
+                    Text(
+                        Instant.ofEpochMilli(t).atZone(ZoneId.systemDefault()).toLocalTime().format(hourFmt).lowercase(Locale.getDefault()),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.faint,
+                        modifier = Modifier.offset(x = 8.dp, y = yOf(t) + 4.dp).width(LABEL_COL),
+                    )
+                    t += hr
+                }
             }
-        }
-
-        // Free time between things (1½ hours or more).
-        val freeLabels = ArrayList<Pair<Dp, String>>()
-        for (i in 0 until placed.size - 1) {
-            val gapMin = (placed[i + 1].item.start - placed[i].item.end) / 60_000
-            if (gapMin >= 90) {
-                val a = placed[i].top + placed[i].height
-                val b = placed[i + 1].top
-                if (b - a > 26.dp) freeLabels += ((a + b) / 2 - 9.dp) to freeText(gapMin)
-            }
-        }
-        freeLabels.forEach { (y, text) ->
-            Text(
-                "— $text free —",
-                style = MaterialTheme.typography.labelMedium,
-                color = c.faint,
-                modifier = Modifier.offset(x = CARD_X + 8.dp, y = y),
-            )
         }
 
         // The cards and their dots.

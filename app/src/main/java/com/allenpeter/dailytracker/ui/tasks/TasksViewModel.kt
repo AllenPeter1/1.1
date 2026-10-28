@@ -37,6 +37,8 @@ data class HomeUiState(
     val counts: Map<TaskTab, Int> = emptyMap(),
     /** Lists used by tasks ("Work", "Home" …) for the filter chips; empty hides the row. */
     val lists: List<String> = emptyList(),
+    /** Every list name ever used, for picking a tag when adding or editing a task. */
+    val allLists: List<String> = emptyList(),
     /** Selected list filter; null = all tasks. */
     val list: String? = null,
     /** For the bell: overdue tasks first, then today's reminders still to come or just missed. */
@@ -118,7 +120,8 @@ class TasksViewModel(
         // Today shows lists with something still to do today, Upcoming the lists of later tasks,
         // Done the lists of finished ones. A "Shopping" task next Saturday doesn't add a chip to Today.
         val inTab = when (t) {
-            TaskTab.TODAY -> everything.filter { inToday(it) && !it.done }
+            // Today: also lists of tasks already ticked today, so the chips don't vanish once all is done.
+            TaskTab.TODAY -> everything.filter { inToday(it) }
             TaskTab.UPCOMING -> everything.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
             TaskTab.DONE -> everything.filter { it.done }
         }
@@ -162,6 +165,7 @@ class TasksViewModel(
             spentToday = spentDay,
             budget = BudgetStatus.of(settings.budgetCents, spentMonth, day),
             lists = lists,
+            allLists = everything.mapNotNull { it.listName?.takeIf { n -> n.isNotBlank() } }.distinct().sorted(),
             list = selectedList,
             alerts = alertsFor(everything, day),
             real = everything.associateBy { it.id },
