@@ -280,8 +280,6 @@ fun TasksScreen(
                 onToggle = { toggle(it) },
                 onEdit = { editing = it },
                 onDelete = { deleteWithUndo(it) },
-                doneOpen = doneOpen,
-                onToggleDone = { doneOpen = !doneOpen },
                 tracking = tracking,
             )
         } else if (!state.loading && state.tasks.isEmpty()) {
