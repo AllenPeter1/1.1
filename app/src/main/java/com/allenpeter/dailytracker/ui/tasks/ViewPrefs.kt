@@ -21,14 +21,15 @@ object ViewPrefs {
     fun load(context: Context) {
         if (loaded) return
         val p = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        todayAsList = p.getBoolean("today_list", true)
+        // The app always opens on List; Timeline is a tap away and lasts until the app is closed.
+        todayAsList = true
         tracking = p.getBoolean("task_tracking", false)
         loaded = true
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun setTodayAsList(context: Context, on: Boolean) {
         todayAsList = on
-        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean("today_list", on).apply()
     }
 
     fun setTracking(context: Context, on: Boolean) {

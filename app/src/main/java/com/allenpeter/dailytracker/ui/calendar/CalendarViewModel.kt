@@ -137,6 +137,11 @@ class CalendarViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CalendarUiState())
 
+    /** A swipe landed on another month. */
+    fun showMonth(m: YearMonth) {
+        month.value = m
+    }
+
     fun previousMonth() {
         month.value = month.value.minusMonths(1)
     }

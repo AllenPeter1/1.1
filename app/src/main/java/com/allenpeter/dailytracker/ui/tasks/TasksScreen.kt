@@ -396,8 +396,9 @@ fun TasksScreen(
                         onEdit = { editing = task },
                         onDelete = { deleteWithUndo(task) },
                         modifier = Modifier.animateItem(),
-                        countdown = if (state.tab == TaskTab.DONE || task.done) null else countdownOf(task),
-                        fillCard = state.tab == TaskTab.TODAY && task.id == nextTimedId,
+                        // Today's List stays plain: no countdown chip, no filling card (the Timeline has those).
+                        countdown = if (state.tab != TaskTab.UPCOMING || task.done) null else countdownOf(task),
+                        fillCard = false,
                         compactDone = true,
                         doneLabel = if (task.done && tracking) doneLabelOf(task, state.today, is24) else null,
                     )

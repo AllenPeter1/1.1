@@ -109,7 +109,8 @@ fun CalendarScreen(
     }
 
     val dayItems = state.dayTasks.size + state.dayTx.size + events.size
-    val monthOpen = viewChoice ?: (dayItems < BUSY_DAY)
+    // Month by default, always; Week only when chosen with the switch.
+    val monthOpen = viewChoice ?: true
 
     fun deleteWithUndo(task: TaskEntity) {
         vm.delete(task)
@@ -150,7 +151,7 @@ fun CalendarScreen(
                         events = eventDays,
                         spent = state.daySpent,
                         onSelect = vm::select,
-                        onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
+                        onMonth = vm::showMonth,
                     )
                 } else {
                     WeekStrip(
@@ -533,11 +534,10 @@ private fun MonthGrid(
     events: Set<LocalDate>,
     spent: Map<LocalDate, Long>,
     onSelect: (LocalDate) -> Unit,
-    onSwipe: (forward: Boolean) -> Unit,
+    onMonth: (YearMonth) -> Unit,
 ) {
     val first = remember { Dates.firstDayOfWeek() }
     val labels = remember(first) { Dates.weekdayLabels(first).map { it.take(1).uppercase() } }
-    val cells = remember(month, first) { Dates.monthGrid(month, first) }
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val c = Tracker.colors
@@ -551,89 +551,112 @@ private fun MonthGrid(
             .clip(shape)
             .background(c.card)
             .border(1.dp, c.line, shape)
-            .padding(horizontal = 6.dp, vertical = 12.dp)
-            .pointerInput(month) {
-                var total = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { total = 0f },
-                    onDragEnd = { if (total < -80f) onSwipe(true) else if (total > 80f) onSwipe(false) },
-                ) { _, amount -> total += amount }
-            },
+            .padding(horizontal = 6.dp, vertical = 12.dp),
     ) {
         Row(Modifier.fillMaxWidth()) {
             labels.forEach {
                 Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = c.faint)
             }
         }
-        Spacer(Modifier.height(6.dp))
-        cells.chunked(7).forEach { week ->
-            Row(Modifier.fillMaxWidth()) {
-                week.forEach { day ->
-                    Box(Modifier.weight(1f).padding(2.dp).height(52.dp)) {
-                        if (day != null) {
-                            val isSel = day == selected
-                            val isToday = day == today
-                            val past = day.isBefore(today)
-                            val weekend = day.dayOfWeek == java.time.DayOfWeek.SATURDAY || day.dayOfWeek == java.time.DayOfWeek.SUNDAY
-                            val nTasks = tasks[day] ?: 0
-                            val hasEvent = day in events
-                            val spend = spent[day] ?: 0L
-                            val label = Dates.longDay(day) + listOfNotNull(
-                                if (nTasks > 0) "$nTasks to do" else null,
-                                if (hasEvent) "calendar events" else null,
-                                if (spend > 0) "money spent" else null,
-                            ).joinToString(", ", prefix = if (nTasks > 0 || hasEvent || spend > 0) ", " else "")
-                            Column(
-                                Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        when {
-                                            isSel -> primary
-                                            weekend -> c.card2.copy(alpha = 0.7f)
-                                            else -> Color.Transparent
+        // Months slide smoothly under the finger (a pager), like the week strip.
+        val center = 1_200
+        val anchor = remember { YearMonth.now() }
+        fun monthOf(page: Int): YearMonth = anchor.plusMonths((page - center).toLong())
+        fun pageOf(m: YearMonth): Int = center + java.time.temporal.ChronoUnit.MONTHS.between(anchor, m).toInt()
+        val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = pageOf(month)) { center * 2 }
+        val currentMonth by androidx.compose.runtime.rememberUpdatedState(month)
+        val currentOnMonth by androidx.compose.runtime.rememberUpdatedState(onMonth)
+        // Arrows or "Today" changed the month: slide there.
+        LaunchedEffect(month) {
+            val p = pageOf(month)
+            if (p != pager.currentPage) pager.animateScrollToPage(p)
+        }
+        // A swipe settled on another month: show it.
+        LaunchedEffect(pager) {
+            androidx.compose.runtime.snapshotFlow { pager.settledPage }.collect { p ->
+                if (monthOf(p) != currentMonth) currentOnMonth(monthOf(p))
+            }
+        }
+        androidx.compose.foundation.pager.HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxWidth(),
+            beyondViewportPageCount = 1,
+            verticalAlignment = Alignment.Top,
+        ) { page ->
+          val pageMonth = monthOf(page)
+          val cells = remember(pageMonth, first) { Dates.monthGrid(pageMonth, first) }
+          Column {
+            Spacer(Modifier.height(6.dp))
+            cells.chunked(7).forEach { week ->
+                Row(Modifier.fillMaxWidth()) {
+                    week.forEach { day ->
+                        Box(Modifier.weight(1f).padding(2.dp).height(52.dp)) {
+                            if (day != null) {
+                                val isSel = day == selected
+                                val isToday = day == today
+                                val past = day.isBefore(today)
+                                val weekend = day.dayOfWeek == java.time.DayOfWeek.SATURDAY || day.dayOfWeek == java.time.DayOfWeek.SUNDAY
+                                val nTasks = tasks[day] ?: 0
+                                val hasEvent = day in events
+                                val spend = spent[day] ?: 0L
+                                val label = Dates.longDay(day) + listOfNotNull(
+                                    if (nTasks > 0) "$nTasks to do" else null,
+                                    if (hasEvent) "calendar events" else null,
+                                    if (spend > 0) "money spent" else null,
+                                ).joinToString(", ", prefix = if (nTasks > 0 || hasEvent || spend > 0) ", " else "")
+                                Column(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            when {
+                                                isSel -> primary
+                                                weekend -> c.card2.copy(alpha = 0.7f)
+                                                else -> Color.Transparent
+                                            },
+                                        )
+                                        .then(if (isToday && !isSel) Modifier.border(1.5.dp, primary, RoundedCornerShape(12.dp)) else Modifier)
+                                        .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
+                                        .semantics { contentDescription = label }
+                                        .padding(top = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        day.dayOfMonth.toString(),
+                                        style = NumberStyles.small.copy(fontWeight = if (isSel || isToday) FontWeight.ExtraBold else FontWeight.SemiBold),
+                                        color = when {
+                                            isSel -> onPrimary
+                                            isToday -> primary
+                                            past -> c.faint
+                                            else -> ink
                                         },
                                     )
-                                    .then(if (isToday && !isSel) Modifier.border(1.5.dp, primary, RoundedCornerShape(12.dp)) else Modifier)
-                                    .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
-                                    .semantics { contentDescription = label }
-                                    .padding(top = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    day.dayOfMonth.toString(),
-                                    style = NumberStyles.small.copy(fontWeight = if (isSel || isToday) FontWeight.ExtraBold else FontWeight.SemiBold),
-                                    color = when {
-                                        isSel -> onPrimary
-                                        isToday -> primary
-                                        past -> c.faint
-                                        else -> ink
-                                    },
-                                )
-                                // Dots: one per task (up to 3), plus a green one for calendar events.
-                                Row(Modifier.padding(top = 3.dp).height(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    repeat(nTasks.coerceAtMost(3)) {
-                                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) onPrimary else primary.copy(alpha = if (past) 0.5f else 1f)))
+                                    // Dots: one per task (up to 3), plus a green one for calendar events.
+                                    Row(Modifier.padding(top = 3.dp).height(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        repeat(nTasks.coerceAtMost(3)) {
+                                            Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) onPrimary else primary.copy(alpha = if (past) 0.5f else 1f)))
+                                        }
+                                        if (hasEvent) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) onPrimary else eventColor))
                                     }
-                                    if (hasEvent) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) onPrimary else eventColor))
-                                }
-                                // Spending: a short red bar that grows with the amount.
-                                if (spend > 0 && maxSpent > 0) {
-                                    val w = (6f + 20f * (spend.toFloat() / maxSpent)).dp
-                                    Box(
-                                        Modifier
-                                            .padding(top = 3.dp)
-                                            .width(w)
-                                            .height(3.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(if (isSel) onPrimary else c.expense.copy(alpha = if (past) 0.6f else 1f)),
-                                    )
+                                    // Spending: a short red bar that grows with the amount.
+                                    if (spend > 0 && maxSpent > 0) {
+                                        val w = (6f + 20f * (spend.toFloat() / maxSpent)).dp
+                                        Box(
+                                            Modifier
+                                                .padding(top = 3.dp)
+                                                .width(w)
+                                                .height(3.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(if (isSel) onPrimary else c.expense.copy(alpha = if (past) 0.6f else 1f)),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+          }
         }
         // Key: what the marks mean.
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -97,6 +97,9 @@ private val LABEL_COL: Dp = 46.dp
 private val RAIL_X: Dp = 60.dp
 private val CARD_X: Dp = 80.dp
 private val MIN_CARD: Dp = 54.dp
+private val TALL_CARD: Dp = 76.dp
+/** Titles longer than this need two lines on a phone. */
+private const val LONG_TITLE = 24
 private val CARD_GAP: Dp = 6.dp
 private val FOLD: Dp = 34.dp
 
@@ -243,7 +246,7 @@ private fun DayView(
         val y = yOf(it.start)
         val natural = when (it) {
             is DayItem.Event -> max(MIN_CARD, yOf(it.end) - y)
-            is DayItem.Task -> MIN_CARD
+            is DayItem.Task -> if (it.task.text.length > LONG_TITLE) TALL_CARD else MIN_CARD
         }
         val top = if (y < floor) floor else y
         placed += Placed(it, top, natural, top + 18.dp)
@@ -477,15 +480,15 @@ private fun DayTaskCard(
                 task.text,
                 style = MaterialTheme.typography.bodyLarge.copy(textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None),
                 color = if (task.done) c.faint else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                // Long titles get a second line (and a taller card) instead of being cut off.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (sub.isNotBlank()) {
                 Text(sub, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = subColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        // The time, small, for anyone who doesn't read the rail.
-        Text(time, style = MaterialTheme.typography.labelSmall, color = c.faint)
+        // The time is on the rail (hour labels), so the card gives the full width to the title.
     }
 }
 
