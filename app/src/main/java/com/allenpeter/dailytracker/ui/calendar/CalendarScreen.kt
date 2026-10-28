@@ -87,8 +87,9 @@ fun CalendarScreen(
     val state by vm.state.collectAsStateWithLifecycle()
     val messenger = LocalMessenger.current
     var editing by remember { mutableStateOf<TaskEntity?>(null) }
-    // Week strip by default; "Month" opens the full grid. Done and money start folded.
-    var monthOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // Month grid by default. A day with a lot on it (tasks, money, calendar events) switches to the
+    // week strip on its own so the list has room. Picking Month or Week by hand overrides that.
+    var viewChoice by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) } // true = month
     var doneOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var moneyOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
 
@@ -106,6 +107,9 @@ fun CalendarScreen(
                 .filter { !it.isBefore(state.today) }.toSet()
         }
     }
+
+    val dayItems = state.dayTasks.size + state.dayTx.size + events.size
+    val monthOpen = viewChoice ?: (dayItems < BUSY_DAY)
 
     fun deleteWithUndo(task: TaskEntity) {
         vm.delete(task)
@@ -125,7 +129,7 @@ fun CalendarScreen(
                 month = if (monthOpen) state.month else YearMonth.from(state.selected),
                 showToday = state.selected != state.today,
                 monthOpen = monthOpen,
-                onToggle = { monthOpen = !monthOpen },
+                onToggle = { viewChoice = !monthOpen },
                 onPrev = { if (monthOpen) vm.previousMonth() else vm.previousWeek() },
                 onNext = { if (monthOpen) vm.nextMonth() else vm.nextWeek() },
                 onToday = vm::goToday,
@@ -226,14 +230,11 @@ fun CalendarScreen(
         }
         if (state.dayTx.isNotEmpty()) {
             item(key = "moneyRow") {
-                val t = state.dayTotals
                 FoldRow(
                     icon = Icons.Rounded.AccountBalanceWallet,
                     tint = Tracker.colors.expense,
-                    text = "Money · " + listOfNotNull(
-                        if (t.expenseCents > 0) "spent " + com.allenpeter.dailytracker.domain.Money.format(t.expenseCents, state.currencyCode) else null,
-                        if (t.incomeCents > 0) "in " + com.allenpeter.dailytracker.domain.Money.format(t.incomeCents, state.currencyCode) else null,
-                    ).joinToString(" · ").ifEmpty { "${state.dayTx.size} entries" },
+                    // Totals are already on the summary line above; here just the count, so it never gets cut off.
+                    text = "Money · ${state.dayTx.size} " + if (state.dayTx.size == 1) "entry" else "entries",
                     open = moneyOpen,
                     onClick = { moneyOpen = !moneyOpen },
                 )
@@ -617,3 +618,6 @@ private fun DaySectionLabel(text: String) {
         modifier = Modifier.padding(start = 4.dp, top = 4.dp),
     )
 }
+
+/** A day with this many things on it gets the week strip, so its list has room. */
+private const val BUSY_DAY = 6

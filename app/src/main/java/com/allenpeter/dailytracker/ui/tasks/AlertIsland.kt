@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.animation.fadeIn
@@ -167,10 +168,11 @@ private object TopCentre : androidx.compose.ui.window.PopupPositionProvider {
     ) = androidx.compose.ui.unit.IntOffset((windowSize.width - popupContentSize.width) / 2, 0)
 }
 
-private val IslandBlack = Color(0xFF0B0B0F)
+private val IslandBlack = Color(0xFF000000)
 private val IslandText = Color(0xFFF5F5F7)
 private val IslandMuted = Color(0xFFA1A1AA)
-private val Overdue = Color(0xFFFF6B5E)
+/** Overdue is red in every theme (readable on black), so "late" always looks the same. */
+private val Overdue = Color(0xFFFF453A)
 /**
  * The island's own colours: they go WITH the theme without copying it — a deep base, the theme's
  * glow plus a companion glow, and a soft accent for the reminder tags. One pairing per theme,
@@ -190,12 +192,12 @@ private val IslandPalettes = listOf(
 
 @Composable
 internal fun islandPalette(): IslandPalette {
+    // The island is plain black in every theme. Its one colour is the theme colour, in a shade
+    // light enough to read on black (dark mode's primary already is; light mode's gets lifted).
     val primary = MaterialTheme.colorScheme.primary
     return remember(primary) {
-        val hsl = FloatArray(3)
-        androidx.core.graphics.ColorUtils.colorToHSL(primary.toArgb(), hsl)
-        fun dist(a: Float, b: Float) = kotlin.math.abs(a - b).let { if (it > 180f) 360f - it else it }
-        IslandPalettes.minBy { dist(it.first, hsl[0]) }.second
+        val readable = if (primary.luminance() < 0.35f) lerp(primary, Color.White, 0.45f) else primary
+        IslandPalette(IslandBlack, IslandBlack, Color.Transparent, Color.Transparent, readable)
     }
 }
 
@@ -364,11 +366,19 @@ fun AlertIsland(
             // width: the pill is nudged by half the difference to keep the camera gap over the camera.
             // All clear: the pill turns a calm green; anything to do: back to black.
             val pillColor by androidx.compose.animation.animateColorAsState(
-                if (!open && alerts.isEmpty()) AllClearPill else IslandBlack,
+                IslandBlack, // black in every state; the tick or dot carries the colour
                 tween(400),
                 label = "pillColor",
             )
-            Box(Modifier.offset(x = if (open) 0.dp else holeShift + pillShift).clip(RoundedCornerShape(radius)).background(pillColor)) {
+            // Dark mode: a thin grey edge so the black island doesn't melt into a dark page.
+            val darkPage = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            Box(
+                Modifier
+                    .offset(x = if (open) 0.dp else holeShift + pillShift)
+                    .clip(RoundedCornerShape(radius))
+                    .background(pillColor)
+                    .then(if (darkPage) Modifier.border(1.dp, Color(0xFF3A3A3C), RoundedCornerShape(radius)) else Modifier),
+            ) {
                 AnimatedContent(
                     targetState = open,
                     transitionSpec = {
@@ -573,26 +583,7 @@ private fun Expanded(
     Column(
         Modifier
             .fillMaxWidth()
-            .drawBehind {
-                // The island's palette: a deep base, the theme's glow and a companion glow slowly
-                // circling, so it matches the app without being the same colour, and keeps moving.
-                drawRect(Brush.linearGradient(listOf(pal.baseA, pal.baseB), start = Offset.Zero, end = Offset(size.width, size.height)))
-                val a = t * 2f * Math.PI.toFloat()
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val r1 = size.width * 0.8f
-                val c1 = Offset(cx + kotlin.math.cos(a) * size.width * 0.35f, cy + kotlin.math.sin(a) * size.height * 0.35f)
-                drawCircle(Brush.radialGradient(listOf(pal.glowA.copy(alpha = 0.50f), Color.Transparent), center = c1, radius = r1), r1, c1)
-                val r2 = size.width * 0.65f
-                val c2 = Offset(cx - kotlin.math.cos(a) * size.width * 0.4f, cy - kotlin.math.sin(a) * size.height * 0.4f)
-                drawCircle(Brush.radialGradient(listOf(pal.glowB.copy(alpha = 0.38f), Color.Transparent), center = c2, radius = r2), r2, c2)
-                // Something overdue: a faint warm glow in one corner, so it still reads as urgent.
-                if (overdue > 0) {
-                    val r3 = size.width * 0.5f
-                    val c3 = Offset(size.width, 0f)
-                    drawCircle(Brush.radialGradient(listOf(Overdue.copy(alpha = 0.18f), Color.Transparent), center = c3, radius = r3), r3, c3)
-                }
-            }
+            .background(IslandBlack)
             .padding(start = 18.dp, end = 14.dp, bottom = 16.dp, top = 14.dp + topClear),
     ) {
         // Header: bell, a clear title, today's date, close.
