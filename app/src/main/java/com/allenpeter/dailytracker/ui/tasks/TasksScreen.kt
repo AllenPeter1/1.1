@@ -384,7 +384,11 @@ fun TasksScreen(
                     }
                 }
             } else {
-                items(state.tasks, key = { it.id }) { task ->
+                // Today as a list: by time, earliest first; tasks with no time after them; done last.
+                val ordered = if (state.tab == TaskTab.TODAY) {
+                    state.tasks.sortedWith(compareBy<TaskEntity>({ it.done }, { it.remindAt == null }, { it.remindAt ?: 0L }))
+                } else state.tasks
+                items(ordered, key = { it.id }) { task ->
                     TaskRow(
                         task = task,
                         today = state.today,

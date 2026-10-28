@@ -100,11 +100,19 @@ internal fun LiveHeroCard(state: HomeUiState, nowMillis: Long, onOpenDaybook: ()
     val allDone = total > 0 && done == total
     // Confetti once, when the last task of the day is ticked.
     val confetti = remember { Animatable(1f) }
+    // Never start mid-burst (e.g. coming back to Home).
+    LaunchedEffect(Unit) { if (confetti.value < 1f && !confetti.isRunning) confetti.snapTo(1f) }
     var wasAllDone by remember { mutableStateOf(allDone) }
     LaunchedEffect(allDone) {
         if (allDone && !wasAllDone) {
-            confetti.snapTo(0f)
-            confetti.animateTo(1f, tween(1_800, easing = LinearEasing))
+            try {
+                confetti.snapTo(0f)
+                confetti.animateTo(1f, tween(1_800, easing = LinearEasing))
+            } finally {
+                // If the burst is interrupted (a task unticked, the screen left), clear it so no
+                // pieces stay frozen on the card.
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { confetti.snapTo(1f) }
+            }
         }
         wasAllDone = allDone
     }
@@ -126,7 +134,8 @@ internal fun LiveHeroCard(state: HomeUiState, nowMillis: Long, onOpenDaybook: ()
             }
             .drawWithContent {
                 drawContent()
-                if (burst < 1f) {
+                // Only while everything is done: unticking a task clears any pieces at once.
+                if (burst < 1f && allDone) {
                     val colors = listOf(Color(0xFFFFC233), pal.accent, Color(0xFFE0559E), Color(0xFF7BC67E), Color.White, pal.glowB)
                     val origin = Offset(size.width * 0.82f, size.height * 0.2f)
                     for (i in 0 until 22) {
@@ -243,12 +252,22 @@ private fun TasksPage(state: HomeUiState, nowMillis: Long, k: Float, allDone: Bo
                             Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
                         }
                         Spacer(Modifier.width(7.dp))
+                        // The title may shorten with "…", but the time left always shows in full.
+                        val ink = if (soon) Color(0xFF9C3A0F) else c.onHero
                         Text(
-                            "Next: ${next.text} · ${Countdown.until(next.remindAt, nowMillis)}",
+                            "Next: ${next.text}",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (soon) Color(0xFF9C3A0F) else c.onHero,
+                            color = ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        Text(
+                            " · " + Countdown.until(next.remindAt, nowMillis),
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ink,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

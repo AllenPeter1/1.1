@@ -164,22 +164,20 @@ fun CalendarScreen(
         val allDay = events.filter { it.allDay }
         val timedEvents = events.filter { !it.allDay }
         item(key = "dayTitle") {
-            Column(Modifier.padding(top = 6.dp)) {
-                Text(
-                    dayTitle(state.selected, state.today),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    modifier = Modifier.semantics { heading() },
-                )
-                val parts = listOfNotNull(
-                    if (openTasks.isNotEmpty()) "${openTasks.size} to do" else null,
-                    if (events.isNotEmpty()) "${events.size} event" + (if (events.size == 1) "" else "s") else null,
-                    if (state.dayTotals.expenseCents > 0) "spent " + com.allenpeter.dailytracker.domain.Money.format(state.dayTotals.expenseCents, state.currencyCode) else null,
-                    if (state.dayTotals.incomeCents > 0) "in " + com.allenpeter.dailytracker.domain.Money.format(state.dayTotals.incomeCents, state.currencyCode) else null,
-                )
-                if (parts.isNotEmpty()) {
-                    Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
+            Text(
+                dayTitle(state.selected, state.today),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                modifier = Modifier.padding(top = 6.dp).semantics { heading() },
+            )
+        }
+        item(key = "tiles") {
+            DaySummaryTiles(
+                toDo = openTasks.size,
+                done = doneTasks.size,
+                spentCents = state.dayTotals.expenseCents,
+                inCents = state.dayTotals.incomeCents,
+                currency = state.currencyCode,
+            )
         }
         if (!calendar.allowed && !calendar.dismissed) {
             item(key = "calInvite") { com.allenpeter.dailytracker.ui.components.CalendarInviteCard(calendar) }
@@ -193,56 +191,33 @@ fun CalendarScreen(
                 )
             }
         }
-        if (allDay.isNotEmpty()) {
-            item(key = "allDayLabel") { SmallLabel("All day") }
-            items(allDay, key = { "ad${it.id}-${it.start}" }) { e ->
-                com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
-            }
+        // Schedule: all-day events, then events and tasks by time, tasks with no time, done at the bottom.
+        val zone = java.time.ZoneId.systemDefault()
+        data class Entry(val sort: Long, val row: @Composable () -> Unit)
+        val timed = ArrayList<Entry>()
+        allDay.forEach { e -> timed += Entry(Long.MIN_VALUE, { ScheduleEventRow(e) }) }
+        timedEvents.forEach { e -> timed += Entry(e.start, { ScheduleEventRow(e) }) }
+        openTasks.forEach { t ->
+            timed += Entry(t.remindAt ?: Long.MAX_VALUE - 1, { CalendarScheduleTask(t, state, vm, messenger, onEdit = { editing = it }) })
         }
-        if (timedEvents.isNotEmpty()) {
-            item(key = "meetLabel") { SmallLabel("Meetings") }
-            items(timedEvents, key = { "e${it.id}-${it.start}" }) { e ->
-                com.allenpeter.dailytracker.ui.components.PhoneEventRow(e, Modifier.animateItem())
-            }
-        }
-        if (openTasks.isNotEmpty()) {
-            item(key = "todoLabel") { SmallLabel("To do") }
-        }
-        items(openTasks, key = { "t" + it.id }) { task ->
-            CalendarTaskRow(task, state, vm, messenger, onEdit = { editing = it }, onDelete = { deleteWithUndo(it) })
-        }
-        // Done and money, folded into one line each.
-        if (doneTasks.isNotEmpty()) {
-            item(key = "doneRow") {
-                FoldRow(
-                    icon = Icons.Rounded.CheckCircle,
-                    tint = Tracker.colors.income,
-                    text = "Done · ${doneTasks.size}",
-                    open = doneOpen,
-                    onClick = { doneOpen = !doneOpen },
-                )
-            }
-            if (doneOpen) {
-                items(doneTasks, key = { "d" + it.id }) { task ->
-                    CalendarTaskRow(task, state, vm, messenger, onEdit = { editing = it }, onDelete = { deleteWithUndo(it) })
-                }
-            }
+        val schedule = timed.sortedBy { it.sort }.map { it.row } +
+            doneTasks.map { t -> @Composable { CalendarScheduleTask(t, state, vm, messenger, onEdit = { editing = it }) } }
+        if (schedule.isNotEmpty()) {
+            item(key = "schedHead") { SectionHeader("Schedule", "${schedule.size}") }
+            item(key = "sched") { GroupCard(schedule) }
         }
         if (state.dayTx.isNotEmpty()) {
-            item(key = "moneyRow") {
-                FoldRow(
-                    icon = Icons.Rounded.AccountBalanceWallet,
-                    tint = Tracker.colors.expense,
-                    // Totals are already on the summary line above; here just the count, so it never gets cut off.
-                    text = "Money · ${state.dayTx.size} " + if (state.dayTx.size == 1) "entry" else "entries",
-                    open = moneyOpen,
-                    onClick = { moneyOpen = !moneyOpen },
+            val t = state.dayTotals
+            val net = t.incomeCents - t.expenseCents
+            item(key = "moneyHead") {
+                SectionHeader(
+                    "Money",
+                    "net " + (if (net >= 0) "+" else "−") + com.allenpeter.dailytracker.domain.Money.format(kotlin.math.abs(net), state.currencyCode),
+                    if (net >= 0) Tracker.colors.income else Tracker.colors.expense,
                 )
             }
-            if (moneyOpen) {
-                items(state.dayTx, key = { "x" + it.id }) { tx ->
-                    TxRow(tx = tx, currencyCode = state.currencyCode, onOpen = { onOpenEntry(tx.id) }, modifier = Modifier.animateItem())
-                }
+            item(key = "money") {
+                GroupCard(state.dayTx.map { tx -> @Composable { MoneyRow(tx, state.currencyCode) { onOpenEntry(tx.id) } } })
             }
         }
     }
@@ -463,6 +438,33 @@ private fun FoldRow(icon: androidx.compose.ui.graphics.vector.ImageVector, tint:
             modifier = Modifier.size(20.dp),
         )
     }
+}
+
+/** A task in the Schedule card; a repeating task's later date is a read-only copy. */
+@Composable
+private fun CalendarScheduleTask(
+    task: TaskEntity,
+    state: CalendarUiState,
+    vm: CalendarViewModel,
+    messenger: com.allenpeter.dailytracker.ui.Messenger,
+    onEdit: (TaskEntity) -> Unit,
+) {
+    val real = state.real[task.id] ?: task
+    val copy = com.allenpeter.dailytracker.ui.tasks.RepeatCopies.isCopy(task, state.real)
+    ScheduleTaskRow(
+        task = task,
+        onToggle = {
+            if (copy) {
+                messenger.show(
+                    "This repeat is for ${Dates.relativeDayLabel(state.selected, state.today)} — tick it off on the day. " +
+                        "Next due: ${real.epochDay?.let { Dates.relativeDayLabel(LocalDate.ofEpochDay(it), state.today) } ?: "today"}.",
+                )
+            } else {
+                vm.toggle(task)
+            }
+        },
+        onEdit = { onEdit(real) },
+    )
 }
 
 /** A task on the selected day; a repeating task's later date is a read-only copy. */
