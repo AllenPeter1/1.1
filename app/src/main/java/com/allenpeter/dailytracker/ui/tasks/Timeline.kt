@@ -214,7 +214,16 @@ private fun DayView(
     val hr = 3_600_000L
     fun floorH(ms: Long) = dayStart + ((ms - dayStart) / hr) * hr
     fun ceilH(ms: Long) = dayStart + ((ms - dayStart + hr - 1) / hr) * hr
-    val wins = (items.map { floorH(it.start) to ceilH(maxOf(it.end, it.start + 30 * 60_000L)) } +
+    // Each item keeps as much of the day open as its card is tall, so a card never runs into a
+    // folded "free" strip (a two-line card needs about 80 minutes of room, a one-line card about 60).
+    fun cardMs(it: DayItem): Long {
+        val h = when (it) {
+            is DayItem.Task -> if (it.task.text.length > LONG_TITLE) TALL_CARD else MIN_CARD
+            is DayItem.Event -> MIN_CARD
+        }
+        return ((h.value + CARD_GAP.value) / HOUR.value * hr).toLong()
+    }
+    val wins = (items.map { floorH(it.start) to ceilH(maxOf(it.end, it.start + cardMs(it))) } +
         (floorH(nowMillis) to floorH(nowMillis) + hr)).sortedBy { it.first }
     val merged = ArrayList<Pair<Long, Long>>()
     for (w in wins) {
@@ -300,7 +309,10 @@ private fun DayView(
     ) {
         // Hour labels for the drawn hours; each folded stretch says how much free time it hides.
         segs.forEachIndexed { i, sg ->
+            // Skip the label if a card (pushed down by a busy stretch) still reaches into the strip.
+            val covered = placed.any { p -> p.top < segTops[i] + FOLD && p.top + p.height > segTops[i] }
             if (sg.folded) {
+              if (!covered) {
                 val before = items.filter { it.end <= sg.start }.maxOfOrNull { it.end } ?: sg.start
                 val after = items.filter { it.start >= sg.end }.minOfOrNull { it.start } ?: sg.end
                 val free = (after - before) / 60_000
@@ -310,6 +322,7 @@ private fun DayView(
                     color = c.faint,
                     modifier = Modifier.offset(x = CARD_X + 8.dp, y = segTops[i] + (FOLD - 16.dp) / 2),
                 )
+              }
             } else {
                 var t = sg.start
                 while (t < sg.end) {

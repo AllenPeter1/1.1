@@ -35,6 +35,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -236,41 +238,6 @@ private fun TasksPage(state: HomeUiState, nowMillis: Long, k: Float, allDone: Bo
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                     color = c.onHero,
                 )
-                next != null -> {
-                    val left = next.remindAt!! - nowMillis
-                    val soon = left <= 10 * 60_000L
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (soon) Color(0xFFFFEDE3) else c.onHero.copy(alpha = 0.16f))
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val dot = if (soon) Color(0xFFE8833A) else islandPalette().accent
-                        Box(contentAlignment = Alignment.Center) {
-                            Box(Modifier.size(12.dp).scale(pulse).clip(CircleShape).background(dot.copy(alpha = 0.3f)))
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
-                        }
-                        Spacer(Modifier.width(7.dp))
-                        // The title may shorten with "…", but the time left always shows in full.
-                        val ink = if (soon) Color(0xFF9C3A0F) else c.onHero
-                        Text(
-                            "Next: ${next.text}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = ink,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Text(
-                            " · " + Countdown.until(next.remindAt, nowMillis),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = ink,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
                 else -> {}
             }
         }
@@ -288,6 +255,62 @@ private fun TasksPage(state: HomeUiState, nowMillis: Long, k: Float, allDone: Bo
             ) {
                 Text("${(fraction * 100 * k).toInt()}%", style = NumberStyles.small, color = c.onHero)
             }
+        }
+    }
+    // The next reminder, in its own row: ⏰ · "NEXT · 6:00 PM" over the name · white "in 3 min" pill.
+    // Only white on the theme colour, so it suits every theme; very close, the pill gently pulses.
+    if (!allDone && next != null) {
+        val at = next.remindAt!!
+        val soon = at - nowMillis <= 10 * 60_000L
+        val context = androidx.compose.ui.platform.LocalContext.current
+        val time = com.allenpeter.dailytracker.domain.ReminderTimes.timeLabel(
+            Instant.ofEpochMilli(at).atZone(zone).toLocalTime(),
+            android.text.format.DateFormat.is24HourFormat(context),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(c.onHero.copy(alpha = 0.14f))
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.size(36.dp).clip(RoundedCornerShape(11.dp)).background(c.onHero.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(androidx.compose.material.icons.Icons.Rounded.Alarm, contentDescription = null, tint = c.onHero, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "NEXT · " + time.uppercase(),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = c.onHeroMuted,
+                    maxLines = 1,
+                )
+                Text(
+                    next.text,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = c.onHero,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                Countdown.until(at, nowMillis),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                color = c.hero,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .scale(if (soon) pulse else 1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.onHero)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            )
         }
     }
 }
