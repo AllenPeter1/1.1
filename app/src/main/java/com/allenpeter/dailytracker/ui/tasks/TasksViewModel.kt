@@ -120,8 +120,8 @@ class TasksViewModel(
         // Today shows lists with something still to do today, Upcoming the lists of later tasks,
         // Done the lists of finished ones. A "Shopping" task next Saturday doesn't add a chip to Today.
         val inTab = when (t) {
-            // Today: also lists of tasks already ticked today, so the chips don't vanish once all is done.
-            TaskTab.TODAY -> everything.filter { inToday(it) }
+            // Today: only lists with something still to do; once a list's tasks are done its chip goes.
+            TaskTab.TODAY -> everything.filter { inToday(it) && !it.done }
             TaskTab.UPCOMING -> everything.filter { !it.done && (it.epochDay ?: Long.MIN_VALUE) > e }
             TaskTab.DONE -> everything.filter { it.done }
         }

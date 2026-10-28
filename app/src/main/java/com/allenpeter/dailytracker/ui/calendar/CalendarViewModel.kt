@@ -30,6 +30,9 @@ data class CalendarUiState(
     val busyDays: Set<LocalDate> = emptySet(),
     /** How much is on each day (tasks, done or not, plus money entries) — for the month heatmap. */
     val dayLoad: Map<LocalDate, Int> = emptyMap(),
+    /** Open tasks per day (incl. repeat dates) and money spent per day, for the rich day cells. */
+    val dayTaskCount: Map<LocalDate, Int> = emptyMap(),
+    val daySpent: Map<LocalDate, Long> = emptyMap(),
     /** The month at a glance: "14 tasks · spent AED 1,240". */
     val monthTasks: Int = 0,
     val monthSpentCents: Long = 0,
@@ -38,6 +41,14 @@ data class CalendarUiState(
     val dayTotals: Totals = Totals.ZERO,
     /** Every task by id — to tell a repeating task's future copy from the task itself. */
     val real: Map<Long, TaskEntity> = emptyMap(),
+)
+
+private data class CalLoad(
+    val counts: Map<LocalDate, Int>,
+    val taskCount: Map<LocalDate, Int>,
+    val spent: Map<LocalDate, Long>,
+    val monthTasks: Int,
+    val monthSpent: Long,
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -79,10 +90,13 @@ class CalendarViewModel(
             val days = (tasks + copies).mapNotNull { it.epochDay } + txs.map { it.epochDay }
             val counts = days.groupingBy { LocalDate.ofEpochDay(it) }.eachCount()
             val inMonth = monthRange
-            Triple(
-                counts,
-                tasks.count { (it.epochDay ?: Long.MIN_VALUE) in inMonth },
-                txs.filter { it.epochDay in inMonth && it.currency == null && it.category != "Transfer" && TxType.fromName(it.type) == TxType.EXPENSE }.sumOf { it.amountCents },
+            val spending = txs.filter { it.currency == null && it.category != "Transfer" && TxType.fromName(it.type) == TxType.EXPENSE }
+            CalLoad(
+                counts = counts,
+                taskCount = (tasks.filter { !it.done } + copies).mapNotNull { it.epochDay }.groupingBy { LocalDate.ofEpochDay(it) }.eachCount(),
+                spent = spending.groupBy { LocalDate.ofEpochDay(it.epochDay) }.mapValues { (_, l) -> l.sumOf { it.amountCents } },
+                monthTasks = tasks.count { (it.epochDay ?: Long.MIN_VALUE) in inMonth },
+                monthSpent = spending.filter { it.epochDay in inMonth }.sumOf { it.amountCents },
             )
         }
     }
@@ -103,11 +117,13 @@ class CalendarViewModel(
         dayData,
         settingsRepository.settings,
         load,
-    ) { (m, sel), busyDays, (tasks, txs, real), settings, (counts, monthTasks, monthSpent) ->
+    ) { (m, sel), busyDays, (tasks, txs, real), settings, ld ->
         CalendarUiState(
-            dayLoad = counts,
-            monthTasks = monthTasks,
-            monthSpentCents = monthSpent,
+            dayLoad = ld.counts,
+            dayTaskCount = ld.taskCount,
+            daySpent = ld.spent,
+            monthTasks = ld.monthTasks,
+            monthSpentCents = ld.monthSpent,
             loading = false,
             currencyCode = settings.currencyCode,
             month = m,

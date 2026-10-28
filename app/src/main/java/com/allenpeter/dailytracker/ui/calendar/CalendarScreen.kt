@@ -146,7 +146,9 @@ fun CalendarScreen(
                         month = state.month,
                         today = state.today,
                         selected = state.selected,
-                        load = state.dayLoad.toMutableMap().also { m -> eventDays.forEach { d -> m[d] = (m[d] ?: 0) + 1 } },
+                        tasks = state.dayTaskCount,
+                        events = eventDays,
+                        spent = state.daySpent,
                         onSelect = vm::select,
                         onSwipe = { forward -> if (forward) vm.nextMonth() else vm.previousMonth() },
                     )
@@ -527,7 +529,9 @@ private fun MonthGrid(
     month: YearMonth,
     today: LocalDate,
     selected: LocalDate,
-    load: Map<LocalDate, Int>,
+    tasks: Map<LocalDate, Int>,
+    events: Set<LocalDate>,
+    spent: Map<LocalDate, Long>,
     onSelect: (LocalDate) -> Unit,
     onSwipe: (forward: Boolean) -> Unit,
 ) {
@@ -538,21 +542,16 @@ private fun MonthGrid(
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val c = Tracker.colors
     val ink = MaterialTheme.colorScheme.onSurface
-    // Heat: the busier the day, the deeper the theme colour.
-    fun heat(n: Int): Color = when {
-        n <= 0 -> c.card2
-        n == 1 -> primary.copy(alpha = 0.14f)
-        n == 2 -> primary.copy(alpha = 0.26f)
-        n == 3 -> primary.copy(alpha = 0.45f)
-        else -> primary.copy(alpha = 0.70f)
-    }
+    val eventColor = c.income
+    // The spending bar grows with the day's spend, relative to the month's biggest day.
+    val maxSpent = remember(spent, month) { spent.filterKeys { YearMonth.from(it) == month }.values.maxOrNull() ?: 0L }
     val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
             .clip(shape)
             .background(c.card)
             .border(1.dp, c.line, shape)
-            .padding(horizontal = 8.dp, vertical = 12.dp)
+            .padding(horizontal = 6.dp, vertical = 12.dp)
             .pointerInput(month) {
                 var total = 0f
                 detectHorizontalDragGestures(
@@ -566,53 +565,91 @@ private fun MonthGrid(
                 Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = c.faint)
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         cells.chunked(7).forEach { week ->
             Row(Modifier.fillMaxWidth()) {
                 week.forEach { day ->
-                    Box(Modifier.weight(1f).padding(3.dp).height(44.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.weight(1f).padding(2.dp).height(52.dp)) {
                         if (day != null) {
                             val isSel = day == selected
                             val isToday = day == today
-                            val n = load[day] ?: 0
                             val past = day.isBefore(today)
-                            val label = Dates.longDay(day) + when (n) { 0 -> ""; 1 -> ", 1 item"; else -> ", $n items" }
-                            Box(
+                            val weekend = day.dayOfWeek == java.time.DayOfWeek.SATURDAY || day.dayOfWeek == java.time.DayOfWeek.SUNDAY
+                            val nTasks = tasks[day] ?: 0
+                            val hasEvent = day in events
+                            val spend = spent[day] ?: 0L
+                            val label = Dates.longDay(day) + listOfNotNull(
+                                if (nTasks > 0) "$nTasks to do" else null,
+                                if (hasEvent) "calendar events" else null,
+                                if (spend > 0) "money spent" else null,
+                            ).joinToString(", ", prefix = if (nTasks > 0 || hasEvent || spend > 0) ", " else "")
+                            Column(
                                 Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(if (isSel) primary else heat(n).let { if (past && n > 0) it.copy(alpha = it.alpha * 0.7f) else it })
-                                    .then(if (isToday && !isSel) Modifier.border(1.5.dp, primary, RoundedCornerShape(11.dp)) else Modifier)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        when {
+                                            isSel -> primary
+                                            weekend -> c.card2.copy(alpha = 0.7f)
+                                            else -> Color.Transparent
+                                        },
+                                    )
+                                    .then(if (isToday && !isSel) Modifier.border(1.5.dp, primary, RoundedCornerShape(12.dp)) else Modifier)
                                     .selectable(selected = isSel, role = Role.Button) { onSelect(day) }
-                                    .semantics { contentDescription = label },
-                                contentAlignment = Alignment.Center,
+                                    .semantics { contentDescription = label }
+                                    .padding(top = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
                                     day.dayOfMonth.toString(),
-                                    style = NumberStyles.small.copy(fontWeight = if (isSel || isToday || n > 0) FontWeight.ExtraBold else FontWeight.SemiBold),
+                                    style = NumberStyles.small.copy(fontWeight = if (isSel || isToday) FontWeight.ExtraBold else FontWeight.SemiBold),
                                     color = when {
                                         isSel -> onPrimary
-                                        n >= 4 -> onPrimary
-                                        past && n == 0 -> c.faint
+                                        isToday -> primary
+                                        past -> c.faint
                                         else -> ink
                                     },
                                 )
+                                // Dots: one per task (up to 3), plus a green one for calendar events.
+                                Row(Modifier.padding(top = 3.dp).height(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    repeat(nTasks.coerceAtMost(3)) {
+                                        Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) onPrimary else primary.copy(alpha = if (past) 0.5f else 1f)))
+                                    }
+                                    if (hasEvent) Box(Modifier.size(5.dp).clip(CircleShape).background(if (isSel) onPrimary else eventColor))
+                                }
+                                // Spending: a short red bar that grows with the amount.
+                                if (spend > 0 && maxSpent > 0) {
+                                    val w = (6f + 20f * (spend.toFloat() / maxSpent)).dp
+                                    Box(
+                                        Modifier
+                                            .padding(top = 3.dp)
+                                            .width(w)
+                                            .height(3.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(if (isSel) onPrimary else c.expense.copy(alpha = if (past) 0.6f else 1f)),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        // Less · · · · More
-        Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Less", style = MaterialTheme.typography.labelSmall, color = c.faint)
-            Spacer(Modifier.width(6.dp))
-            (0..4).forEach { n ->
-                Box(Modifier.padding(end = 4.dp).size(12.dp).clip(RoundedCornerShape(3.dp)).background(heat(n)))
-            }
-            Spacer(Modifier.width(2.dp))
-            Text("More", style = MaterialTheme.typography.labelSmall, color = c.faint)
+        // Key: what the marks mean.
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            LegendMark(primary, "Tasks", bar = false)
+            LegendMark(eventColor, "Events", bar = false)
+            LegendMark(c.expense, "Spent", bar = true)
         }
+    }
+}
+
+@Composable
+private fun LegendMark(color: Color, text: String, bar: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(width = if (bar) 12.dp else 6.dp, height = if (bar) 3.dp else 6.dp).clip(RoundedCornerShape(2.dp)).background(color))
+        Spacer(Modifier.width(5.dp))
+        Text(text, style = MaterialTheme.typography.labelSmall, color = Tracker.colors.faint)
     }
 }
 
