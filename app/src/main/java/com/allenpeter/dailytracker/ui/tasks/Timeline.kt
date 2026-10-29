@@ -47,6 +47,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -102,6 +104,8 @@ private val TALL_CARD: Dp = 76.dp
 private const val LONG_TITLE = 24
 private val CARD_GAP: Dp = 6.dp
 private val FOLD: Dp = 34.dp
+/** Room above the first hour, so the Now line and label never hit the top edge. */
+private val TOP_PAD: Dp = 12.dp
 
 /** A stretch of the day: drawn hour by hour, or folded when nothing is in it. */
 private data class Seg(val start: Long, val end: Long, val folded: Boolean)
@@ -238,7 +242,7 @@ private fun DayView(
     }
     fun segHeight(sg: Seg): Dp = if (sg.folded) FOLD else HOUR * ((sg.end - sg.start).toFloat() / hr)
     fun yOf(ms: Long): Dp {
-        var acc = 0.dp
+        var acc = TOP_PAD
         for (sg in segs) {
             if (ms <= sg.start) return acc
             if (ms < sg.end) return acc + segHeight(sg) * ((ms - sg.start).toFloat() / (sg.end - sg.start))
@@ -261,7 +265,7 @@ private fun DayView(
         placed += Placed(it, top, natural, top + 18.dp)
         floor = top + natural + CARD_GAP
     }
-    val totalHeight = max(segs.fold(0.dp) { acc, sg -> acc + segHeight(sg) }, floor) + 8.dp
+    val totalHeight = max(segs.fold(TOP_PAD) { acc, sg -> acc + segHeight(sg) }, floor) + 8.dp
     val nowY by animateDpAsState(yOf(nowMillis).coerceIn(0.dp, totalHeight), tween(800), label = "now")
     val next = items.firstOrNull { it.start > nowMillis && !(it is DayItem.Task && it.task.done) }
 
@@ -286,12 +290,13 @@ private fun DayView(
                         while (t < sg.end) {
                             val h = ((t - dayStart) / hr).toInt()
                             val y0 = yOf(t).toPx()
-                            val tint = when {
-                                h < 12 -> c.card2.copy(alpha = 0.45f)
-                                h < 17 -> Color.Transparent
-                                else -> c.card2.copy(alpha = 0.75f)
-                            }
-                            drawRect(tint, topLeft = Offset(0f, y0), size = androidx.compose.ui.geometry.Size(size.width, HOUR.toPx()))
+                            // A soft sky in the theme colour: light in the morning, clearest at
+                            // midday, deepening towards evening and night.
+                            drawRect(
+                                Brush.verticalGradient(listOf(sky(h, c.card, primary), sky(h + 1, c.card, primary)), startY = y0, endY = y0 + HOUR.toPx()),
+                                topLeft = Offset(0f, y0),
+                                size = androidx.compose.ui.geometry.Size(size.width, HOUR.toPx()),
+                            )
                             drawLine(c.line, Offset(RAIL_X.toPx() + 10.dp.toPx(), y0), Offset(size.width, y0), strokeWidth = 1f)
                             t += hr
                         }
@@ -336,6 +341,25 @@ private fun DayView(
                 }
             }
         }
+
+        // Now: a red line with a glowing dot that slides down by itself. Drawn under the cards, so
+        // it never covers a task; the time sits in the hour column on the left (like a phone calendar).
+        Box(Modifier.offset(y = nowY - 1.dp).padding(start = RAIL_X, end = 10.dp).fillMaxWidth().height(2.dp).background(nowRed.copy(alpha = 0.6f)))
+        // The Now dot is a little sun that glows (from 6 am to 6 pm), and a moon after sunset.
+        val hourNow = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).hour
+        SunOrMoon(day = hourNow in 6..17, glow = halo, bite = sky(hourNow, c.card, primary), modifier = Modifier.offset(x = RAIL_X - 15.dp, y = nowY - 15.dp))
+        Text(
+            Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).toLocalTime().format(fmt).lowercase(Locale.getDefault()),
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+            color = nowRed,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier
+                .offset(x = 4.dp, y = nowY - 8.dp)
+                .width(RAIL_X - 14.dp)
+                .background(c.card, RoundedCornerShape(5.dp))
+                .padding(horizontal = 2.dp),
+        )
 
         // The cards and their dots.
         placed.forEach { p ->
@@ -397,16 +421,6 @@ private fun DayView(
             }
         }
 
-        // Now: a red line across the day with a glowing dot that slides down by itself.
-        Box(Modifier.offset(y = nowY - 1.dp).padding(start = RAIL_X + 6.dp, end = 10.dp).fillMaxWidth().height(2.dp).background(nowRed.copy(alpha = 0.6f)))
-        Box(Modifier.offset(x = RAIL_X - 11.dp, y = nowY - 11.dp).size(22.dp).clip(CircleShape).background(nowRed.copy(alpha = halo)))
-        Box(Modifier.offset(x = RAIL_X - 6.dp, y = nowY - 6.dp).size(12.dp).clip(CircleShape).background(nowRed))
-        Text(
-            "Now " + Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).toLocalTime().format(fmt).lowercase(Locale.getDefault()),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            color = nowRed,
-            modifier = Modifier.align(Alignment.TopEnd).offset(x = (-12).dp, y = nowY - 18.dp).background(c.card, RoundedCornerShape(6.dp)).padding(horizontal = 4.dp),
-        )
     }
 }
 
@@ -529,4 +543,43 @@ private fun DayEventCard(event: PhoneCalendar.Event, span: String, bar: Color, m
         }
         Icon(Icons.Rounded.CalendarMonth, contentDescription = "From your calendar", tint = c.faint, modifier = Modifier.padding(10.dp).size(16.dp))
     }
+}
+
+/** The sky colour for an hour of the day: the card colour with a touch of the theme colour. */
+private fun sky(hour: Int, card: Color, theme: Color): Color {
+    val a = when (hour.coerceIn(0, 24)) {
+        in 0..5 -> 0.16f
+        6 -> 0.12f
+        7 -> 0.09f
+        8, 9 -> 0.06f
+        10, 11 -> 0.035f
+        12, 13, 14 -> 0.02f
+        15, 16 -> 0.04f
+        17 -> 0.07f
+        18 -> 0.10f
+        19, 20 -> 0.13f
+        else -> 0.16f
+    }
+    return lerp(card, theme, a)
+}
+
+/** A glowing sun by day, a crescent moon by night — the "now" on the rail. */
+@Composable
+private fun SunOrMoon(day: Boolean, glow: Float, bite: Color, modifier: Modifier) {
+    Box(
+        modifier.size(30.dp).drawBehind {
+            val ctr = Offset(size.width / 2, size.height / 2)
+            if (day) {
+                val sun = Color(0xFFFFB21A)
+                drawCircle(Brush.radialGradient(listOf(sun.copy(alpha = 0.25f + glow), Color.Transparent), ctr, size.minDimension / 2), radius = size.minDimension / 2)
+                drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE07A), sun), ctr, 8.dp.toPx()), radius = 8.dp.toPx(), center = ctr)
+            } else {
+                val moon = Color(0xFFDDE3F5)
+                drawCircle(Color(0xFF9AA8D6).copy(alpha = 0.2f + glow * 0.6f), radius = size.minDimension / 2)
+                drawCircle(moon, radius = 8.dp.toPx(), center = ctr)
+                // Bite out a crescent with the sky colour behind it.
+                drawCircle(bite, radius = 7.dp.toPx(), center = Offset(ctr.x + 4.dp.toPx(), ctr.y - 3.dp.toPx()))
+            }
+        },
+    )
 }
