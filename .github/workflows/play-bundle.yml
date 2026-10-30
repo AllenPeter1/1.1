@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  actions: write    # delete old build artifacts so this upload always has room
+  contents: write   # publish the .aab as the private "play-bundle" release
+  actions: write    # delete old build artifacts
 
 jobs:
   bundle:
@@ -69,9 +69,14 @@ jobs:
             gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id" || true
           done
 
-      - uses: actions/upload-artifact@v4
-        with:
-          retention-days: 7
-          name: daily-tracker-play-bundle
-          path: out/*.aab
-          if-no-files-found: error
+      # The .aab goes to a release (like the test APK), not an artifact: releases don't count
+      # towards the Actions storage quota, so this step can't fail with "quota has been hit".
+      - name: Publish the bundle as the "play-bundle" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete play-bundle --yes --cleanup-tag 2>/dev/null || true
+          gh release create play-bundle out/*.aab \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Play bundle (upload this .aab to Play Console)" \
+            --notes "Signed bundle from run ${{ github.run_number }}. Download the .aab below and upload it in Play Console."
