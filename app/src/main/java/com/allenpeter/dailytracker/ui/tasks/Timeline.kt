@@ -347,19 +347,34 @@ private fun DayView(
         Box(Modifier.offset(y = nowY - 1.dp).padding(start = RAIL_X, end = 10.dp).fillMaxWidth().height(2.dp).background(nowRed.copy(alpha = 0.6f)))
         // The Now dot is a little sun that glows (from 6 am to 6 pm), and a moon after sunset.
         val hourNow = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).hour
-        SunOrMoon(day = hourNow in 6..17, glow = halo, bite = sky(hourNow, c.card, primary), modifier = Modifier.offset(x = RAIL_X - 15.dp, y = nowY - 15.dp))
-        Text(
-            Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).toLocalTime().format(fmt).lowercase(Locale.getDefault()),
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-            color = nowRed,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier
-                .offset(x = 4.dp, y = nowY - 8.dp)
-                .width(RAIL_X - 14.dp)
+        SunOrMoon(day = hourNow in 6..17, glow = halo, modifier = Modifier.offset(x = RAIL_X - 19.dp, y = nowY - 19.dp))
+        // The time in the left column: "12:44" with a small "am" under it, so it always fits.
+        val nowT = Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault()).toLocalTime()
+        val is12 = !is24
+        Column(
+            Modifier
+                .offset(x = 4.dp, y = nowY - if (is12) 15.dp else 8.dp)
+                .width(RAIL_X - 22.dp)
                 .background(c.card, RoundedCornerShape(5.dp))
                 .padding(horizontal = 2.dp),
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                nowT.format(DateTimeFormatter.ofPattern(if (is12) "h:mm" else "HH:mm", Locale.getDefault())),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = nowRed,
+                maxLines = 1,
+                softWrap = false,
+            )
+            if (is12) {
+                Text(
+                    nowT.format(DateTimeFormatter.ofPattern("a", Locale.getDefault())).lowercase(Locale.getDefault()),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                    color = nowRed,
+                    maxLines = 1,
+                )
+            }
+        }
 
         // The cards and their dots.
         placed.forEach { p ->
@@ -563,22 +578,64 @@ private fun sky(hour: Int, card: Color, theme: Color): Color {
     return lerp(card, theme, a)
 }
 
-/** A glowing sun by day, a crescent moon by night — the "now" on the rail. */
+/**
+ * The "now" on the rail, drawn to look real: by day a sun with a warm glowing core and slowly
+ * turning rays; by night a full moon with soft craters and a cool halo.
+ */
 @Composable
-private fun SunOrMoon(day: Boolean, glow: Float, bite: Color, modifier: Modifier) {
+private fun SunOrMoon(day: Boolean, glow: Float, modifier: Modifier) {
+    val spin = rememberInfiniteTransition(label = "sun")
+    val turn by spin.animateFloat(0f, 360f, infiniteRepeatable(tween(24_000, easing = androidx.compose.animation.core.LinearEasing)), label = "turn")
     Box(
-        modifier.size(30.dp).drawBehind {
+        modifier.size(38.dp).drawBehind {
             val ctr = Offset(size.width / 2, size.height / 2)
+            val r = 9.dp.toPx()
             if (day) {
-                val sun = Color(0xFFFFB21A)
-                drawCircle(Brush.radialGradient(listOf(sun.copy(alpha = 0.25f + glow), Color.Transparent), ctr, size.minDimension / 2), radius = size.minDimension / 2)
-                drawCircle(Brush.radialGradient(listOf(Color(0xFFFFE07A), sun), ctr, 8.dp.toPx()), radius = 8.dp.toPx(), center = ctr)
+                // Warm halo that breathes.
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xFFFFC93C).copy(alpha = 0.30f + glow * 0.6f), Color(0xFFFFC93C).copy(alpha = 0f)), ctr, size.minDimension / 2),
+                    radius = size.minDimension / 2,
+                    center = ctr,
+                )
+                // Twelve tapered rays, turning slowly.
+                val rays = 12
+                for (i in 0 until rays) {
+                    val ang = Math.toRadians((turn + i * 360.0 / rays)).toFloat()
+                    val inner = r + 2.dp.toPx()
+                    val outer = r + (if (i % 2 == 0) 7.dp else 5.dp).toPx()
+                    drawLine(
+                        Color(0xFFFFB020),
+                        Offset(ctr.x + kotlin.math.cos(ang) * inner, ctr.y + kotlin.math.sin(ang) * inner),
+                        Offset(ctr.x + kotlin.math.cos(ang) * outer, ctr.y + kotlin.math.sin(ang) * outer),
+                        strokeWidth = 2.2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+                // The disc: bright centre, deep orange edge.
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xFFFFF6C2), Color(0xFFFFD34D), Color(0xFFFF9F1C)), Offset(ctr.x - r * 0.3f, ctr.y - r * 0.3f), r * 1.4f),
+                    radius = r,
+                    center = ctr,
+                )
             } else {
-                val moon = Color(0xFFDDE3F5)
-                drawCircle(Color(0xFF9AA8D6).copy(alpha = 0.2f + glow * 0.6f), radius = size.minDimension / 2)
-                drawCircle(moon, radius = 8.dp.toPx(), center = ctr)
-                // Bite out a crescent with the sky colour behind it.
-                drawCircle(bite, radius = 7.dp.toPx(), center = Offset(ctr.x + 4.dp.toPx(), ctr.y - 3.dp.toPx()))
+                // Cool halo.
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xFFB8C4F0).copy(alpha = 0.25f + glow * 0.5f), Color(0xFFB8C4F0).copy(alpha = 0f)), ctr, size.minDimension / 2),
+                    radius = size.minDimension / 2,
+                    center = ctr,
+                )
+                // The moon: pale disc, lit from the top-left, shaded at the bottom-right.
+                drawCircle(
+                    Brush.radialGradient(listOf(Color(0xFFFDFDF7), Color(0xFFE6E4DA), Color(0xFFBDBAB0)), Offset(ctr.x - r * 0.35f, ctr.y - r * 0.35f), r * 1.6f),
+                    radius = r,
+                    center = ctr,
+                )
+                // A few soft craters.
+                val crater = Color(0xFF9E9B92).copy(alpha = 0.35f)
+                drawCircle(crater, radius = r * 0.28f, center = Offset(ctr.x + r * 0.25f, ctr.y - r * 0.15f))
+                drawCircle(crater, radius = r * 0.18f, center = Offset(ctr.x - r * 0.35f, ctr.y + r * 0.35f))
+                drawCircle(crater, radius = r * 0.12f, center = Offset(ctr.x - r * 0.1f, ctr.y - r * 0.5f))
+                drawCircle(crater, radius = r * 0.10f, center = Offset(ctr.x + r * 0.45f, ctr.y + r * 0.45f))
             }
         },
     )
