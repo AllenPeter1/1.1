@@ -141,6 +141,9 @@ private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKU
 
 @Composable
 fun SettingsScreen() {
+    // The privacy policy opens inside the app, so it works offline and never shows a web error.
+    var showPolicy by remember { mutableStateOf(false) }
+    if (showPolicy) PrivacyPolicyScreen(onClose = { showPolicy = false })
     val vm = appViewModel { c, _ -> SettingsViewModel(c) }
     val settings by vm.settings.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -567,8 +570,7 @@ fun SettingsScreen() {
                 Icons.Rounded.PrivacyTip,
                 "Privacy policy",
                 "No account, no ads, no tracking",
-                trailing = Icons.AutoMirrored.Rounded.OpenInNew,
-            ) { runCatching { uriHandler.openUri(AppConfig.PRIVACY_POLICY_URL) } }
+            ) { showPolicy = true }
         }
         Text(
             "Daysum ${BuildConfig.VERSION_NAME} · Your day, summed up · Everything stays on your phone\n" +
