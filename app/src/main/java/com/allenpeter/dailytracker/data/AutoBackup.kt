@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -93,17 +92,33 @@ class AutoBackup(
         }
     }
 
+    /**
+     * Catch-up: when Daysum is opened (or comes back to the screen) and the backup that should
+     * have run since the last 2 AM didn't — the phone was off, Android's battery saver held the
+     * nightly job back, or the battery was low — it runs now, quietly in the background.
+     */
+    suspend fun catchUpIfMissed(now: LocalDateTime = LocalDateTime.now()) {
+        val s = settingsRepository.current()
+        if (s.backupUri == null || s.backupFrequency == BackupFrequency.OFF) return
+        // Only after today's 2 AM slot has passed, so it doesn't run twice around midnight.
+        if (now.toLocalTime().isBefore(AutoBackupPlan.RUN_AT)) return
+        runIfDue(now)
+    }
+
     /** Starts (or stops) the nightly check. [replace] = true when the user changed the setting. */
     fun schedule(frequency: BackupFrequency, hasLocation: Boolean, replace: Boolean) {
         val wm = runCatching { WorkManager.getInstance(context) }.getOrNull() ?: return
+        // The first version of this job had a 3-hour "flex" window, which made it run around
+        // 11 PM instead of 2 AM, and waited for "battery not low". Retire it for the new one.
+        wm.cancelUniqueWork(OLD_WORK_NAME)
         if (frequency == BackupFrequency.OFF || !hasLocation) {
             wm.cancelUniqueWork(WORK_NAME)
             return
         }
         // Checks once a day around 2 AM; whether it actually backs up depends on daily/weekly/monthly.
-        val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(1, TimeUnit.DAYS, 3, TimeUnit.HOURS)
+        // No battery condition: the backup is one small file and takes a moment.
+        val request = PeriodicWorkRequestBuilder<AutoBackupWorker>(1, TimeUnit.DAYS)
             .setInitialDelay(AutoBackupPlan.delayUntilNextRun(LocalDateTime.now()).toMinutes(), TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiresBatteryNotLow(true).build())
             .build()
         wm.enqueueUniquePeriodicWork(
             WORK_NAME,
@@ -132,7 +147,8 @@ class AutoBackup(
     }
 
     companion object {
-        const val WORK_NAME = "auto-backup"
+        const val WORK_NAME = "auto-backup-v2"
+        private const val OLD_WORK_NAME = "auto-backup"
         const val FILE_NAME = "Daysum-backup.json"
     }
 }

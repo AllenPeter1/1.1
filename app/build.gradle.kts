@@ -31,7 +31,7 @@ android {
         targetSdk = 36
         // Every Play upload needs a higher versionCode; the GitHub workflow passes its run number.
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "3.13.2"
+        versionName = "3.13.5"
 
         // The built-in voice ships native code for real phones only (not emulators' x86).
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }

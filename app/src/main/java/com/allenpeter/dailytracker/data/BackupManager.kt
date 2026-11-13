@@ -29,21 +29,87 @@ class BackupManager(
 ) {
 
     /** Daybook entries as CSV. Returns the number of rows written. */
-    suspend fun exportCsv(uri: Uri): Int = withContext(Dispatchers.IO) {
+    suspend fun exportCsv(uri: Uri): Int = exportExcel(uri, tasks = false, money = true)
+
+    suspend fun exportTasksCsv(uri: Uri): Int = exportExcel(uri, tasks = true, money = false)
+
+    /**
+     * One export for Excel / Google Sheets. Tick tasks, money, or both:
+     *  - tasks only  -> task columns, date by date
+     *  - money only  -> money columns, date by date
+     *  - both        -> one sheet with a "Kind" column (Task / Money), date by date, so each
+     *                   day shows its tasks and its spending together.
+     * Oldest date first; tasks with no date go at the end. Returns the number of rows written.
+     */
+    suspend fun exportExcel(uri: Uri, tasks: Boolean, money: Boolean): Int = withContext(Dispatchers.IO) {
+        require(tasks || money)
+        val zone = java.time.ZoneId.systemDefault()
+        val timeFmt = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+        fun stamp(ms: Long?): String = ms?.takeIf { it > 0 }?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDateTime().let { d -> Dates.iso(d.toLocalDate()) + " " + d.format(timeFmt) }
+        } ?: ""
         val currency = settingsRepository.settings.first().currencyCode
-        val rows = repository.allTxOnce().map { t ->
-            val type = TxType.fromName(t.type)
-            listOf(
-                Dates.iso(LocalDate.ofEpochDay(t.epochDay)),
-                type.label,
-                t.category,
-                (if (type == TxType.EXPENSE) "-" else "") + Money.plain(t.amountCents),
-                t.currency ?: currency,
-                t.note,
-                Payment.fromName(t.payment).let { if (it == Payment.UNSET) "" else it.label },
-            )
+
+        // One row of the sheet before it is cut to the chosen columns.
+        class Row(val day: Long?, val rank: Int, val order: Long, val cols: Map<String, String>)
+        val out = ArrayList<Row>()
+
+        if (tasks) {
+            repository.allTasksOnce().forEach { t ->
+                val repeat = com.allenpeter.dailytracker.domain.RepeatRule.parse(t.repeatRule)
+                out += Row(
+                    t.epochDay,
+                    0,
+                    t.remindAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalTime().toSecondOfDay().toLong() } ?: 86_400L,
+                    mapOf(
+                        "Time" to (t.remindAt?.let { java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalTime().format(timeFmt) } ?: ""),
+                        "Kind" to "Task",
+                        "Task" to t.text,
+                        "Status" to if (t.done) "Done" else "Open",
+                        "Done at" to stamp(t.doneAt),
+                        "Tag" to t.listName.orEmpty(),
+                        "Repeat" to if (repeat.repeats) repeat.label else "",
+                        "Steps" to com.allenpeter.dailytracker.domain.Checklist.progress(t.checklist).orEmpty(),
+                        "Notes" to t.notes.orEmpty(),
+                        "Important" to if (t.important) "Yes" else "",
+                        "Added on" to stamp(t.createdAt),
+                    ),
+                )
+            }
         }
-        writeText(uri, Csv.build(listOf("Date", "Type", "Category", "Amount", "Currency", "Note", "Paid with"), rows))
+        if (money) {
+            repository.allTxOnce().forEach { t ->
+                val type = TxType.fromName(t.type)
+                out += Row(
+                    t.epochDay,
+                    1, // after the day's tasks, in the order they were added
+                    t.createdAt,
+                    mapOf(
+                        "Kind" to "Money",
+                        "Type" to type.label,
+                        "Category" to t.category,
+                        "Amount" to (if (type == TxType.EXPENSE) "-" else "") + Money.plain(t.amountCents),
+                        "Currency" to (t.currency ?: currency),
+                        "Paid with" to Payment.fromName(t.payment).let { if (it == Payment.UNSET) "" else it.label },
+                        "Notes" to t.note,
+                        "Added on" to stamp(t.createdAt),
+                    ),
+                )
+            }
+        }
+
+        val header = when {
+            tasks && money -> listOf("Date", "Kind", "Time", "Task", "Status", "Done at", "Tag", "Type", "Category", "Amount", "Currency", "Paid with", "Repeat", "Steps", "Important", "Notes", "Added on")
+            tasks -> listOf("Date", "Time", "Task", "Status", "Done at", "Tag", "Repeat", "Steps", "Notes", "Important", "Added on")
+            else -> listOf("Date", "Type", "Category", "Amount", "Currency", "Notes", "Paid with")
+        }
+        val rows = out
+            .sortedWith(compareBy<Row>({ it.day == null }, { it.day ?: 0L }, { it.rank }, { it.order }))
+            .map { r ->
+                val date = r.day?.let { Dates.iso(LocalDate.ofEpochDay(it)) } ?: "No date"
+                header.map { h -> if (h == "Date") date else r.cols[h].orEmpty() }
+            }
+        writeText(uri, Csv.build(header, rows))
         rows.size
     }
 

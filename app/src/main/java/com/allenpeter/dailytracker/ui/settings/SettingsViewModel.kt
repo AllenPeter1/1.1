@@ -125,9 +125,15 @@ class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     /** Called when the user comes back from the system "Alarms & reminders" page. */
     fun rearm() = act { c.rearmEverything() }
 
-    fun exportCsv(uri: Uri) = runFileTask {
-        val rows = c.backupManager.exportCsv(uri)
-        "Exported $rows ${if (rows == 1) "entry" else "entries"} — open it in Excel or Google Sheets"
+    /** Export to Excel (CSV): tasks, money or both, date by date. */
+    fun exportExcel(uri: Uri, tasks: Boolean, money: Boolean) = runFileTask {
+        val rows = c.backupManager.exportExcel(uri, tasks = tasks, money = money)
+        val what = when {
+            tasks && money -> if (rows == 1) "row" else "rows"
+            tasks -> if (rows == 1) "task" else "tasks"
+            else -> if (rows == 1) "entry" else "entries"
+        }
+        "Exported $rows $what, date by date — open it in Excel or Google Sheets"
     }
 
     fun backup(uri: Uri) = runFileTask {

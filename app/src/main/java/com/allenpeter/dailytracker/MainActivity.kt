@@ -112,6 +112,8 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         val c = (application as DailyTrackerApp).container
         c.appScope.launch { runCatching { com.allenpeter.dailytracker.widget.TodayWidget.refresh(applicationContext) } }
+        // Back on screen: if the nightly backup was missed (phone asleep, battery saver), catch up.
+        c.appScope.launch { runCatching { c.autoBackup.catchUpIfMissed() } }
         if (backgroundedAt > 0 && SystemClock.elapsedRealtime() - backgroundedAt > LOCK_AFTER_MS) locked = true
     }
 

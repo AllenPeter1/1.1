@@ -131,6 +131,8 @@ class DailyTrackerApp : Application() {
                 val s = c.settingsRepository.current()
                 c.autoBackup.schedule(s.backupFrequency, s.backupUri != null, replace = false)
             }
+            // If last night's automatic backup didn't happen, do it now.
+            runCatching { c.autoBackup.catchUpIfMissed() }
             // Keep the home-screen widget in step with what's in the app.
             val today = LocalDate.now().toEpochDay()
             combine(

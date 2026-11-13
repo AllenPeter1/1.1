@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -137,7 +138,7 @@ import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 
-private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, PAY_LOG, OTHER_CURRENCIES, ADD_CURRENCY, BATTERY, GUIDE }
+private enum class SettingsDialog { NONE, CURRENCY, BUDGET, CHECK_IN_TIME, BACKUP_FREQUENCY, RESTORE, ERASE, SMS_INFO, SMS_IMPORT, BACKUP_PASSWORD, PAY_SETUP, PAY_FINISH, PAY_OPTIONS, PAY_LOG, OTHER_CURRENCIES, ADD_CURRENCY, BATTERY, GUIDE, EXPORT }
 
 @Composable
 fun SettingsScreen() {
@@ -183,8 +184,11 @@ fun SettingsScreen() {
 
     LaunchedEffect(Unit) { vm.messages.collect { messenger.show(it) } }
 
+    // Export to Excel: tick Tasks, Money or both (both ticked by default).
+    var exportTasks by rememberSaveable { mutableStateOf(true) }
+    var exportMoney by rememberSaveable { mutableStateOf(true) }
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        uri?.let(vm::exportCsv)
+        uri?.let { vm.exportExcel(it, tasks = exportTasks, money = exportMoney) }
     }
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let(vm::backup)
@@ -552,8 +556,8 @@ fun SettingsScreen() {
             SettingRow(Icons.Rounded.Restore, "Restore a backup", "Replaces what's on this phone", enabled = !busy) {
                 dialog = SettingsDialog.RESTORE
             }
-            SettingRow(Icons.Rounded.TableView, "Export to Excel (CSV)", "All money entries, for Excel or Google Sheets", enabled = !busy) {
-                csvLauncher.launch("daybook-${LocalDate.now()}.csv")
+            SettingRow(Icons.Rounded.TableView, "Export to Excel (CSV)", "Tasks, money or both — date by date, for Excel or Google Sheets", enabled = !busy) {
+                dialog = SettingsDialog.EXPORT
             }
             SettingRow(
                 Icons.Rounded.DeleteForever,
@@ -636,6 +640,45 @@ fun SettingsScreen() {
                         }) { Text("Restore") }
                     }
                 }
+            },
+            dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Cancel") } },
+        )
+        SettingsDialog.EXPORT -> AlertDialog(
+            onDismissRequest = { dialog = SettingsDialog.NONE },
+            title = { Text("Export to Excel") },
+            text = {
+                Column {
+                    Text(
+                        "Choose what to include. Rows are sorted date by date.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    ExportOption("Tasks", "Done or open, time, tag, steps, notes", exportTasks) { exportTasks = it }
+                    ExportOption("Money", "Income and spending, category, amount, paid with", exportMoney) { exportMoney = it }
+                    if (exportTasks && exportMoney) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Both go in one sheet with a Kind column (Task / Money), so each day shows its tasks and spending together.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = exportTasks || exportMoney,
+                    onClick = {
+                        dialog = SettingsDialog.NONE
+                        val what = when {
+                            exportTasks && exportMoney -> "tasks-money"
+                            exportTasks -> "tasks"
+                            else -> "money"
+                        }
+                        csvLauncher.launch("daysum-$what-${LocalDate.now()}.csv")
+                    },
+                ) { Text("Export") }
             },
             dismissButton = { TextButton(onClick = { dialog = SettingsDialog.NONE }) { Text("Cancel") } },
         )
@@ -1241,4 +1284,25 @@ fun CurrencyDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
+}
+
+
+/** One tickable line in the Export to Excel dialog. */
+@Composable
+private fun ExportOption(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(value = checked, role = Role.Checkbox, onValueChange = onChange)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
 }
